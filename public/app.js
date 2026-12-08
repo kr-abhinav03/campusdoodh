@@ -1,0 +1,208 @@
+// CampusDoodh frontend (plain JS SPA)
+const $ = s => document.querySelector(s);
+const app = $('#app');
+let token = localStorage.getItem('cd-token') || '';
+let me = null, settings = null, duty = null, tab = 'order';
+let qty = { fullCream: 0, toned: 0, banana: 0, bread: 0 };
+const PRODUCTS = [
+  { key: 'fullCream', name: 'Full Cream Milk', unit: '500 ml' },
+  { key: 'toned', name: 'Toned Milk', unit: '500 ml' },
+  { key: 'banana', name: 'Kela (Banana)', unit: 'Aadha Kg (500g)' },
+  { key: 'bread', name: 'Bread', unit: 'Packet' }
+];
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); setTimeout(() => t.classList.add('hidden'), 3200); }
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + token } });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || 'Kuch galat ho gaya');
+  return data;
+}
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function todayStr() { return new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10); }
+
+async function boot() {
+  if (!token) return renderAuth();
+  try {
+    me = (await api('/api/me')).user;
+    if (me.status !== 'approved') return renderPending();
+    await loadMain();
+  } catch { token = ''; localStorage.removeItem('cd-token'); renderAuth(); }
+}
+async function loadMain() {
+  $('#topbar').classList.remove('hidden');
+  $('#uname').textContent = me.name; $('#uemail').textContent = me.email;
+  settings = await api('/api/settings');
+  duty = await api('/api/duty');
+  renderMain();
+}
+function logout() { token = ''; me = null; localStorage.removeItem('cd-token'); location.reload(); }
+
+function renderAuth(mode = 'login') {
+  $('#topbar').classList.add('hidden');
+  app.innerHTML = `<div class="authwrap">
+    <div class="logo">🥛</div>
+    <h2 style="text-align:center">CampusDoodh</h2>
+    <p class="muted" style="text-align:center;margin-bottom:16px">Doodh aur daily essentials, bina jhanjhat ke order karo.</p>
+    <div class="card">
+      <div class="tabs">
+        <button class="tab ${mode === 'login' ? 'active' : ''}" onclick="renderAuth('login')">Login</button>
+        <button class="tab ${mode === 'register' ? 'active' : ''}" onclick="renderAuth('register')">Register</button>
+      </div>
+      <div id="aerr"></div>
+      ${mode === 'register' ? '<input id="aname" placeholder="Poora Naam (e.g. Vedant Kumar)">' : ''}
+      <input id="aemail" type="email" placeholder="College Email (@glbajajgroup.org)">
+      <input id="apass" type="password" placeholder="Password">
+      <button class="btn" onclick="doAuth('${mode}')">${mode === 'register' ? 'Register Karo' : 'Login Karo'}</button>
+      ${mode === 'register' ? '<p class="muted" style="margin-top:10px">Note: Sabse pehla account Admin (owner) banega. Baaki accounts Admin approval ke baad chalenge.</p>' : ''}
+    </div></div>`;
+}
+async function doAuth(mode) {
+  const email = $('#aemail').value.trim(), password = $('#apass').value;
+  const body = mode === 'register' ? { name: $('#aname').value.trim(), email, password } : { email, password };
+  try {
+    const r = await fetch('/api/' + mode, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Error');
+    token = d.token; localStorage.setItem('cd-token', token); me = d.user;
+    if (me.status !== 'approved') return renderPending();
+    await loadMain(); toast('Welcome, ' + me.name.split(' ')[0] + '!');
+  } catch (e) { $('#aerr').innerHTML = `<div class="error">${esc(e.message)}</div>`; }
+}
+function renderPending() {
+  $('#topbar').classList.remove('hidden');
+  $('#uname').textContent = me.name; $('#uemail').textContent = me.email;
+  app.innerHTML = `<div class="card" style="text-align:center;margin-top:6vh">
+    <div style="font-size:44px">⏳</div><h2>Approval Pending Hai</h2>
+    <p class="muted">Tumhara account Admin ke approval ka wait kar raha hai.<br>Approve hote hi tum order aur leave daal paoge.</p></div>`;
+}
+
+function tabsHtml() {
+  const t = [['order', '🛒 Order'], ['leave', '🏠 Leave'], ['history', '📦 My Orders']];
+  if (me.role === 'admin') t.push(['admin', '⚙️ Admin']);
+  return `<div class="tabs">${t.map(([k, l]) => `<button class="tab ${tab === k ? 'active' : ''}" onclick="setTab('${k}')">${l}</button>`).join('')}</div>`;
+}
+function setTab(k) { tab = k; renderMain(); }
+function dutyHero() {
+  if (!duty) return '';
+  const left = duty.scheduledOnLeave ? `<div><span class="strike">${esc(duty.scheduled)}</span><span class="badge">On Leave</span></div>` : '';
+  return `<div class="card hero"><p style="opacity:.9">📅 Aaj ka Duty — ${esc(duty.date)}</p>${left}
+    <p style="margin-top:6px">Aaj doodh layenge:</p><div class="big">${esc(duty.allotted || '—')}</div></div>`;
+}
+function renderMain() {
+  if (tab === 'order') renderOrder();
+  else if (tab === 'leave') renderLeave();
+  else if (tab === 'history') renderHistory();
+  else if (tab === 'admin') renderAdmin();
+}
+function totals() {
+  const sub = PRODUCTS.reduce((s, p) => s + qty[p.key] * settings.prices[p.key], 0);
+  return { sub, fee: me.fee, total: sub + (sub > 0 ? me.fee : 0) };
+}
+function renderOrder() {
+  const t = totals();
+  app.innerHTML = tabsHtml() + dutyHero() + `<div id="oerr"></div><div class="card"><h2>🛒 Aaj ka Order</h2>
+    <p class="muted">Cutoff: 4:00 PM • Ek din me max 2 milk units (1 litre)</p><br>
+    ${PRODUCTS.map(p => `<div class="product"><div class="pinfo"><b>${p.name}</b><br><small class="muted">₹${settings.prices[p.key]} / ${p.unit}</small></div>
+      <div class="stepper"><button onclick="chQty('${p.key}',-1)">−</button><span class="qty" id="q-${p.key}">${qty[p.key]}</span><button onclick="chQty('${p.key}',1)">+</button></div></div><hr style="border:none;border-top:1px solid var(--border);margin:10px 0">`).join('')}
+    <div class="totalrow"><span>Subtotal</span><span>₹${t.sub}</span></div>
+    <div class="totalrow"><span>Order Fee ${me.fee === 1 ? '(Duty/Admin ₹1)' : '(₹5)'}</span><span>₹${t.sub > 0 ? t.fee : 0}</span></div>
+    <div class="totalrow grand"><span>Total</span><span>₹${t.total}</span></div>
+    ${qty.banana ? `<p class="muted">Kela: ${qty.banana} aadha kg (kul ${qty.banana * 0.5} kg)</p>` : ''}
+    </div>
+    <div class="card"><h3>💳 Payment</h3>
+    ${settings.qrUrl ? `<img class="qrimg" src="${settings.qrUrl}" alt="UPI QR"><p class="muted" style="text-align:center">UPI QR scan karke ₹${t.total} pay karo</p>` : '<p class="muted">Admin ne abhi UPI QR nahi lagaya hai.</p>'}
+    <label class="muted">Payment Screenshot (mandatory)</label>
+    <input type="file" id="shot" accept="image/*">
+    <button class="btn" onclick="placeOrder()">✅ Order Place Karo</button></div>`;
+}
+function chQty(k, d) {
+  qty[k] = Math.max(0, Math.min(99, qty[k] + d));
+  if ((qty.fullCream + qty.toned) > 2) { qty[k] -= d; toast('Max 2 milk units (1 litre) per day!'); return; }
+  renderOrder();
+}
+async function placeOrder() {
+  const f = $('#shot').files[0];
+  if (!f) { $('#oerr').innerHTML = '<div class="error">Payment screenshot mandatory hai — pehle pay karke screenshot select karo.</div>'; return; }
+  const fd = new FormData(); fd.append('items', JSON.stringify(qty)); fd.append('screenshot', f);
+  try {
+    await api('/api/orders', { method: 'POST', body: fd });
+    qty = { fullCream: 0, toned: 0, banana: 0, bread: 0 };
+    app.innerHTML = tabsHtml() + `<div class="card" style="text-align:center"><div class="successTick">✅</div><h2>Order Ho Gaya!</h2><p class="muted">Tumhara order aaj shaam ke liye note ho gaya hai.</p><br><button class="btn" onclick="setTab('history')">My Orders Dekho</button></div>`;
+    toast('Order place ho gaya 🎉');
+  } catch (e) { $('#oerr').innerHTML = `<div class="error">${esc(e.message)}</div>`; }
+}
+async function renderLeave() {
+  app.innerHTML = tabsHtml() + dutyHero() + '<div class="card"><div class="skeleton short"></div></div>';
+  const [leaves, week] = await Promise.all([api('/api/leaves'), api('/api/duty/week')]);
+  const mine = me.rosterName;
+  app.innerHTML = tabsHtml() + dutyHero() + `
+    <div class="card"><h2>🏠 Leave Daalo</h2>
+    ${mine ? `<p class="muted">Tum roster member ho: <b>${esc(mine)}</b>. Ghar ja rahe ho toh date select karke leave daal do — duty automatic next bande ko chali jayegi.</p><br>
+    <label class="muted">Date</label><input type="date" id="ldate" value="${todayStr()}" min="${todayStr()}">
+    <input id="lreason" placeholder="Reason (optional) — e.g. Ghar ja raha hu">
+    <button class="btn" onclick="addLeave()">Leave Daalo</button>` : '<p class="muted">Leave sirf duty roster wale 9 members daal sakte hain.</p>'}
+    <div id="lerr"></div></div>
+    <div class="card"><h3>📅 Aane Wale 7 Din ki Duty</h3>
+    ${week.map(d => `<div class="totalrow"><span>${esc(d.date)}</span><span>${d.scheduledOnLeave ? `<s>${esc(d.scheduled)}</s> <span class="badge">On Leave</span> → ` : ''}<b>${esc(d.allotted || '—')}</b></span></div>`).join('')}</div>
+    <div class="card"><h3>📋 Leaves List</h3>
+    ${leaves.length ? leaves.map(l => `<div class="totalrow"><span><b>${esc(l.memberName)}</b> — ${esc(l.date)}${l.reason ? `<br><small class="muted">${esc(l.reason)}</small>` : ''}</span>${(l.userId === me.id || me.role === 'admin') ? `<button class="btn danger" onclick="cancelLeave('${l.id}')">Cancel</button>` : ''}</div>`).join('') : '<p class="muted">Abhi koi leave nahi hai.</p>'}
+    </div>`;
+}
+async function addLeave() {
+  try { await api('/api/leaves', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date: $('#ldate').value, reason: $('#lreason').value }) }); duty = await api('/api/duty'); toast('Leave lag gayi — duty next bande ko allot ho gayi'); renderLeave(); }
+  catch (e) { $('#lerr').innerHTML = `<div class="error">${esc(e.message)}</div>`; }
+}
+async function cancelLeave(id) { try { await api('/api/leaves/' + id, { method: 'DELETE' }); duty = await api('/api/duty'); toast('Leave cancel ho gayi'); renderLeave(); } catch (e) { toast(e.message); } }
+async function renderHistory() {
+  app.innerHTML = tabsHtml() + '<div class="card"><div class="skeleton short"></div></div>';
+  const orders = await api('/api/my-orders');
+  app.innerHTML = tabsHtml() + `<div class="card"><h2>📦 My Orders</h2>
+    ${orders.length ? orders.map(o => `<div style="border-bottom:1px solid var(--border);padding:10px 0">
+      <b>${esc(o.date)}</b> — ₹${o.total} <span class="badge green">Fee ₹${o.fee}</span><br>
+      <small class="muted">${o.items.fullCream ? `Full Cream x${o.items.fullCream} • ` : ''}${o.items.toned ? `Toned x${o.items.toned} • ` : ''}${o.items.banana ? `Kela ${o.items.banana} aadha kg (kul ${o.items.banana * 0.5} kg) • ` : ''}${o.items.bread ? `Bread x${o.items.bread}` : ''}</small><br>
+      <a href="${o.screenshot}" target="_blank">Screenshot dekho</a></div>`).join('') : '<p class="muted">Abhi tak koi order nahi hai.</p>'}
+    </div>`;
+}
+async function renderAdmin() {
+  app.innerHTML = tabsHtml() + '<div class="card"><div class="skeleton"></div></div>';
+  const [totals, users, orders] = await Promise.all([api('/api/admin/totals'), api('/api/admin/users'), api('/api/admin/orders')]);
+  const pending = users.filter(u => u.status === 'pending'), others = users.filter(u => u.status !== 'pending');
+  app.innerHTML = tabsHtml() + `
+    <div class="card"><h2>⚙️ Admin — Aaj ka Hisaab (${esc(totals.date)})</h2>
+      <p>🥛 Aaj doodh layenge: <b>${esc(totals.duty.allotted || '—')}</b>${totals.duty.scheduledOnLeave ? ` <span class="muted">(<s>${esc(totals.duty.scheduled)}</s> On Leave)</span>` : ''}</p><br>
+      <div class="kpis">
+        <div class="kpi"><div class="n">${totals.fullCream}</div>Full Cream (500ml)</div>
+        <div class="kpi"><div class="n">${totals.toned}</div>Toned (500ml)</div>
+        <div class="kpi"><div class="n">${totals.bananaUnits}</div>Kela aadha kg (kul ${totals.bananaKg} kg)</div>
+        <div class="kpi"><div class="n">${totals.bread}</div>Bread Packet</div>
+        <div class="kpi"><div class="n">${totals.orderCount}</div>Total Orders</div>
+        <div class="kpi"><div class="n">₹${totals.totalValue}</div>Total Amount</div>
+      </div><br><button class="btn" onclick="copyReport()">📋 WhatsApp Report Copy Karo</button></div>
+    <div class="card"><h3>👥 Pending Approvals (${pending.length})</h3>
+      ${pending.length ? pending.map(u => `<div class="totalrow"><span><b>${esc(u.name)}</b><br><small class="muted">${esc(u.email)} • Fee ₹${u.fee}</small></span><span><button class="btn secondary" onclick="userAct('${u.id}','approve')">Approve</button> <button class="btn danger" onclick="userAct('${u.id}','reject')">Reject</button></span></div>`).join('') : '<p class="muted">Koi pending nahi hai.</p>'}
+      <h3 style="margin-top:16px">Sab Users</h3>
+      ${others.map(u => `<div class="totalrow"><span><b>${esc(u.name)}</b> ${u.role === 'admin' ? '<span class="badge green">ADMIN</span>' : ''}<br><small class="muted">${esc(u.email)} • ${esc(u.status)} • Fee ₹${u.fee}</small></span>${u.role !== 'admin' ? (u.status === 'blocked' ? `<button class="btn secondary" onclick="userAct('${u.id}','unblock')">Unblock</button>` : `<button class="btn danger" onclick="userAct('${u.id}','block')">Block</button>`) : ''}</div>`).join('')}</div>
+    <div class="card"><h3>🧾 Aaj ke Orders</h3>
+      ${orders.length ? orders.map(o => `<div style="border-bottom:1px solid var(--border);padding:8px 0"><b>${esc(o.studentName)}</b> <small class="muted">${esc(o.studentEmail)}</small><br><small>${o.items.fullCream ? `FC x${o.items.fullCream} ` : ''}${o.items.toned ? `Toned x${o.items.toned} ` : ''}${o.items.banana ? `Kela ${o.items.banana} aadha kg (${o.items.banana * 0.5} kg) ` : ''}${o.items.bread ? `Bread x${o.items.bread}` : ''}</small> — <b>₹${o.total}</b> (fee ₹${o.fee}) • <a href="${o.screenshot}" target="_blank">Screenshot</a></div>`).join('') : '<p class="muted">Aaj abhi koi order nahi aaya.</p>'}</div>
+    <div class="card"><h3>💰 Prices Settings (₹)</h3>
+      ${PRODUCTS.map(p => `<label class="muted">${p.name} / ${p.unit}</label><input type="number" id="pr-${p.key}" value="${settings.prices[p.key]}">`).join('')}
+      <button class="btn" onclick="savePrices()">Prices Save Karo</button>
+      <h3 style="margin-top:18px">📷 UPI QR Upload</h3>
+      ${settings.qrUrl ? `<img class="qrimg" src="${settings.qrUrl}">` : '<p class="muted">Abhi QR nahi laga hai.</p>'}
+      <input type="file" id="qrfile" accept="image/*"><button class="btn secondary" onclick="uploadQr()">QR Upload Karo</button></div>`;
+}
+async function userAct(id, act) { try { await api(`/api/admin/users/${id}/${act}`, { method: 'POST' }); toast('Ho gaya: ' + act); renderAdmin(); } catch (e) { toast(e.message); } }
+async function savePrices() {
+  const prices = {}; PRODUCTS.forEach(p => prices[p.key] = +$('#pr-' + p.key).value || 0);
+  try { settings = await api('/api/admin/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prices }) }); toast('Prices save ho gaye'); } catch (e) { toast(e.message); }
+}
+async function uploadQr() {
+  const f = $('#qrfile').files[0]; if (!f) return toast('QR image select karo');
+  const fd = new FormData(); fd.append('qr', f);
+  try { settings = await api('/api/admin/qr', { method: 'POST', body: fd }); toast('QR upload ho gaya'); renderAdmin(); } catch (e) { toast(e.message); }
+}
+async function copyReport() {
+  try { const r = await api('/api/report'); await navigator.clipboard.writeText(r.text); toast('WhatsApp report copy ho gaya 📋'); }
+  catch (e) { toast(e.message); }
+}
+boot();

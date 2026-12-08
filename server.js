@@ -1,0 +1,330 @@
+// CampusDoodh - Hosting Version
+// Node + Express, plain HTML/CSS/JS frontend in /public
+// Data: MongoDB if MONGODB_URI set, otherwise local JSON file data/db.json
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const express = require('express');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const multer = require('multer');
+
+const PORT = process.env.PORT || 3000;
+const JWT_SECRET = process.env.JWT_SECRET || 'DEV-SECRET-CHANGE-ME-campusdoodh'; // DEV DEFAULT - set JWT_SECRET in production!
+const MONGODB_URI = process.env.MONGODB_URI || '';
+
+const ROSTER = ['Satyam', 'Aryan', 'Vedant', 'Ansh', 'Shubham', 'Rohit', 'Diyanshu', 'Abhay', 'Sudhanshu'];
+const ANCHOR = '2026-12-06'; // Satyam day 1
+const DEFAULT_SETTINGS = { prices: { fullCream: 35, toned: 30, banana: 10, bread: 30 }, qrUrl: null };
+
+// ---------- Date helpers (Asia/Kolkata) ----------
+function istNow() {
+  return new Date(Date.now() + 5.5 * 60 * 60 * 1000); // treat shifted UTC as IST wall clock
+}
+function istDateStr(d) {
+  const x = d || istNow();
+  return x.toISOString().slice(0, 10);
+}
+function istHourMinute() {
+  const n = istNow();
+  return n.getUTCHours() * 60 + n.getUTCMinutes();
+}
+function daysFromStr(s) { return Math.floor(Date.UTC(+s.slice(0,4), +s.slice(5,7)-1, +s.slice(8,10)) / 86400000); }
+function scheduledIndex(dateStr) {
+  const diff = daysFromStr(dateStr) - daysFromStr(ANCHOR);
+  return ((diff % ROSTER.length) + ROSTER.length) % ROSTER.length;
+}
+function firstName(name) { return String(name || '').trim().split(/\s+/)[0].toLowerCase(); }
+function rosterMatch(name) {
+  const fn = firstName(name);
+  return ROSTER.find(r => r.toLowerCase() === fn) || null;
+}
+function isAbhinav(name) {
+  const n = String(name || '').trim().toLowerCase();
+  return n === 'abhinav' || n === 'abhinav kumar';
+}
+function feeFor(user) {
+  if (user.role === 'admin' || isAbhinav(user.name) || rosterMatch(user.name)) return 1;
+  return 5;
+}
+
+// ---------- Data layer ----------
+const DATA_DIR = path.join(__dirname, 'data');
+const DB_FILE = path.join(DATA_DIR, 'db.json');
+let mongo = null; // { users, orders, leaves, settings } collections
+let mem = null;   // JSON fallback object
+
+function emptyDb() { return { users: [], orders: [], leaves: [], settings: null }; }
+function loadJson() {
+  if (mem) return mem;
+  try { mem = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch { mem = emptyDb(); }
+  if (!Array.isArray(mem.users)) mem = emptyDb();
+  return mem;
+}
+function saveJson() { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(DB_FILE, JSON.stringify(mem, null, 2)); }
+
+async function initData() {
+  if (MONGODB_URI) {
+    const { MongoClient } = require('mongodb');
+    const client = new MongoClient(MONGODB_URI);
+    await client.connect();
+    const db = client.db();
+    mongo = { users: db.collection('users'), orders: db.collection('orders'), leaves: db.collection('leaves'), settings: db.collection('settings') };
+    console.log('Connected to MongoDB');
+  } else {
+    loadJson(); saveJson();
+    console.log('Using local JSON file: data/db.json');
+  }
+}
+// Generic helpers: each collection is treated as array of docs with string `id`
+const store = {
+  async all(coll) {
+    if (mongo) return mongo[coll].find({}).toArray().then(r => r.map(({_id, ...rest}) => rest));
+    return loadJson()[coll] ? [...loadJson()[coll]] : [];
+  },
+  async insert(coll, doc) {
+    if (mongo) { await mongo[coll].insertOne({ ...doc }); return doc; }
+    const db = loadJson(); if (!db[coll]) db[coll] = []; db[coll].push(doc); saveJson(); return doc;
+  },
+  async update(coll, id, patch) {
+    if (mongo) { await mongo[coll].updateOne({ id }, { $set: patch }); return; }
+    const db = loadJson(); const it = (db[coll]||[]).find(x => x.id === id); if (it) Object.assign(it, patch); saveJson();
+  },
+  async remove(coll, id) {
+    if (mongo) { await mongo[coll].deleteOne({ id }); return; }
+    const db = loadJson(); db[coll] = (db[coll]||[]).filter(x => x.id !== id); saveJson();
+  },
+  async getSettings() {
+    if (mongo) { const s = await mongo.settings.findOne({ id: 'main' }); return s ? { prices: s.prices, qrUrl: s.qrUrl } : { ...DEFAULT_SETTINGS }; }
+    return loadJson().settings || { ...DEFAULT_SETTINGS };
+  },
+  async saveSettings(s) {
+    if (mongo) { await mongo.settings.updateOne({ id: 'main' }, { $set: { id: 'main', ...s } }, { upsert: true }); return; }
+    const db = loadJson(); db.settings = s; saveJson();
+  }
+};
+
+// ---------- Duty logic ----------
+async function dutyFor(dateStr) {
+  const leaves = await store.all('leaves');
+  const onLeave = new Set(leaves.filter(l => l.date === dateStr).map(l => l.memberName));
+  const sIdx = scheduledIndex(dateStr);
+  const scheduled = ROSTER[sIdx];
+  let allotted = null, idx = sIdx;
+  for (let i = 0; i < ROSTER.length; i++) {
+    const cand = ROSTER[(sIdx + i) % ROSTER.length];
+    if (!onLeave.has(cand)) { allotted = cand; idx = (sIdx + i) % ROSTER.length; break; }
+  }
+  return { date: dateStr, scheduled, allotted, scheduledOnLeave: onLeave.has(scheduled), passedOver: allotted !== scheduled };
+}
+
+// ---------- App ----------
+const app = express();
+app.use(express.json());
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+app.use(express.static(path.join(__dirname, 'public')));
+
+const imgFilter = (req, file, cb) => {
+  if (/^image\/(png|jpe?g|webp|gif)$/.test(file.mimetype)) cb(null, true);
+  else cb(new Error('Sirf image file chalegi (PNG/JPG/WebP)'));
+};
+const upload = multer({ storage: multer.diskStorage({
+  destination: path.join(__dirname, 'uploads'),
+  filename: (req, file, cb) => cb(null, Date.now() + '-' + crypto.randomBytes(6).toString('hex') + path.extname(file.originalname).toLowerCase())
+}), fileFilter: imgFilter, limits: { fileSize: 5 * 1024 * 1024 } });
+
+function auth(req, res, next) {
+  const h = req.headers.authorization || '';
+  const token = h.startsWith('Bearer ') ? h.slice(7) : null;
+  if (!token) return res.status(401).json({ error: 'Login required hai' });
+  try { req.auth = jwt.verify(token, JWT_SECRET); next(); } catch { return res.status(401).json({ error: 'Session expire ho gaya, dobara login karo' }); }
+}
+async function currentUser(req, res, next) {
+  const users = await store.all('users');
+  req.user = users.find(u => u.id === req.auth.id);
+  if (!req.user) return res.status(401).json({ error: 'User nahi mila' });
+  next();
+}
+function needApproved(req, res, next) {
+  if (req.user.status !== 'approved') return res.status(403).json({ error: 'Account abhi approved nahi hai' });
+  next();
+}
+function needAdmin(req, res, next) {
+  if (req.user.role !== 'admin') return res.status(403).json({ error: 'Sirf Admin ke liye hai' });
+  next();
+}
+function publicUser(u) { return { id: u.id, name: u.name, email: u.email, role: u.role, status: u.status, fee: feeFor(u), rosterName: rosterMatch(u.name) }; }
+
+// Register / Login
+app.post('/api/register', async (req, res) => {
+  const { name, email, password } = req.body || {};
+  const em = String(email || '').trim().toLowerCase();
+  if (!name || !em || !password) return res.status(400).json({ error: 'Naam, email aur password teeno chahiye' });
+  if (!em.endsWith('@glbajajgroup.org')) return res.status(400).json({ error: 'Sirf @glbajajgroup.org wali college email chalegi' });
+  if (String(password).length < 6) return res.status(400).json({ error: 'Password kam se kam 6 character ka rakho' });
+  const users = await store.all('users');
+  if (users.some(u => u.email === em)) return res.status(400).json({ error: 'Is email se account pehle se bana hai, login karo' });
+  const isFirst = users.length === 0;
+  const user = { id: crypto.randomUUID(), name: String(name).trim(), email: em, passwordHash: bcrypt.hashSync(password, 10), role: isFirst ? 'admin' : 'user', status: isFirst ? 'approved' : 'pending', createdAt: new Date().toISOString() };
+  await store.insert('users', user);
+  const token = jwt.sign({ id: user.id }, JWT_SECRET, { expiresIn: '7d' });
+  res.json({ token, user: publicUser(user) });
+});
+app.post('/api/login', async (req, res) => {
+  const { email, password } = req.body || {};
+  const em = String(email || '').trim().toLowerCase();
+  const users = await store.all('users');
+  const user = users.find(u => u.email === em);
+  if (!user || !bcrypt.compareSync(String(password || ''), user.passwordHash)) return res.status(401).json({ error: 'Email ya password galat hai' });
+  if (user.status === 'rejected') return res.status(403).json({ error: 'Ye account reject ho chuka hai, Admin se baat karo' });
+  if (user.status === 'blocked') return res.status(403).json({ error: 'Ye account block hai, Admin se baat karo' });
+  const token = jwt.sign({ id: user.id }, JWT_SECRET, { expiresIn: '7d' });
+  res.json({ token, user: publicUser(user) });
+});
+app.get('/api/me', auth, currentUser, (req, res) => res.json({ user: publicUser(req.user) }));
+
+// Settings (public read: prices + QR)
+app.get('/api/settings', async (req, res) => res.json(await store.getSettings()));
+
+// Duty
+app.get('/api/duty', async (req, res) => {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : istDateStr();
+  res.json(await dutyFor(date));
+});
+app.get('/api/duty/week', async (req, res) => {
+  const out = [];
+  const base = istNow();
+  for (let i = 0; i < 7; i++) { const d = new Date(base); d.setUTCDate(d.getUTCDate() + i); out.push(await dutyFor(istDateStr(d))); }
+  res.json(out);
+});
+
+// Orders
+app.post('/api/orders', auth, currentUser, needApproved, upload.single('screenshot'), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'Payment screenshot mandatory hai' });
+  if (istHourMinute() >= 16 * 60) return res.status(400).json({ error: 'Aaj ka order band ho gaya hai (4:00 PM cutoff)' });
+  let items;
+  try { items = JSON.parse(req.body.items || '{}'); } catch { return res.status(400).json({ error: 'Order items galat hain' }); }
+  const q = k => Math.max(0, Math.min(99, parseInt(items[k] || 0, 10) || 0));
+  const order = { fullCream: q('fullCream'), toned: q('toned'), banana: q('banana'), bread: q('bread') };
+  if (order.fullCream + order.toned + order.banana + order.bread === 0) return res.status(400).json({ error: 'Kam se kam 1 item select karo' });
+  const today = istDateStr();
+  const all = await store.all('orders');
+  const myToday = all.filter(o => o.userId === req.user.id && o.date === today);
+  const milkAlready = myToday.reduce((s, o) => s + o.items.fullCream + o.items.toned, 0);
+  if (milkAlready + order.fullCream + order.toned > 2) return res.status(400).json({ error: 'Ek din me max 2 milk units (1 litre) hi milenge' });
+  const s = await store.getSettings();
+  const subtotal = order.fullCream * s.prices.fullCream + order.toned * s.prices.toned + order.banana * s.prices.banana + order.bread * s.prices.bread;
+  const fee = feeFor(req.user);
+  const doc = { id: crypto.randomUUID(), userId: req.user.id, studentName: req.user.name, studentEmail: req.user.email, date: today, items: order, subtotal, fee, total: subtotal + fee, screenshot: '/uploads/' + req.file.filename, createdAt: new Date().toISOString() };
+  await store.insert('orders', doc);
+  res.json({ order: doc });
+});
+app.get('/api/my-orders', auth, currentUser, async (req, res) => {
+  const all = await store.all('orders');
+  res.json(all.filter(o => o.userId === req.user.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+});
+
+// Leaves
+app.get('/api/leaves', async (req, res) => {
+  const all = await store.all('leaves');
+  res.json(all.sort((a, b) => a.date.localeCompare(b.date)));
+});
+app.post('/api/leaves', auth, currentUser, needApproved, async (req, res) => {
+  const member = rosterMatch(req.user.name);
+  if (!member && req.user.role !== 'admin') return res.status(403).json({ error: 'Leave sirf duty roster wale members daal sakte hain' });
+  const dates = Array.isArray(req.body.dates) ? req.body.dates : [req.body.date];
+  const clean = dates.filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d || ''));
+  if (!clean.length) return res.status(400).json({ error: 'Leave ki date select karo' });
+  const memberName = req.user.role === 'admin' && req.body.memberName && ROSTER.includes(req.body.memberName) ? req.body.memberName : member;
+  if (!memberName) return res.status(400).json({ error: 'Member select karo' });
+  const existing = await store.all('leaves');
+  const created = [];
+  for (const date of clean) {
+    if (existing.some(l => l.date === date && l.memberName === memberName)) continue;
+    const doc = { id: crypto.randomUUID(), memberName, userId: req.user.id, date, reason: String(req.body.reason || '').slice(0, 200), createdAt: new Date().toISOString() };
+    await store.insert('leaves', doc); created.push(doc);
+  }
+  res.json({ created });
+});
+app.delete('/api/leaves/:id', auth, currentUser, needApproved, async (req, res) => {
+  const all = await store.all('leaves');
+  const leave = all.find(l => l.id === req.params.id);
+  if (!leave) return res.status(404).json({ error: 'Leave nahi mili' });
+  if (req.user.role !== 'admin' && leave.userId !== req.user.id) return res.status(403).json({ error: 'Tum sirf apni leave cancel kar sakte ho' });
+  await store.remove('leaves', leave.id);
+  res.json({ ok: true });
+});
+
+// Admin
+app.get('/api/admin/users', auth, currentUser, needAdmin, async (req, res) => {
+  const users = await store.all('users');
+  res.json(users.map(publicUser));
+});
+app.post('/api/admin/users/:id/:action', auth, currentUser, needAdmin, async (req, res) => {
+  const map = { approve: 'approved', reject: 'rejected', block: 'blocked', unblock: 'approved' };
+  const st = map[req.params.action];
+  if (!st) return res.status(400).json({ error: 'Galat action' });
+  const users = await store.all('users');
+  const target = users.find(u => u.id === req.params.id);
+  if (!target) return res.status(404).json({ error: 'User nahi mila' });
+  if (target.role === 'admin' && st !== 'approved') return res.status(400).json({ error: 'Admin ko block/reject nahi kar sakte' });
+  await store.update('users', target.id, { status: st });
+  res.json({ ok: true });
+});
+app.get('/api/admin/orders', auth, currentUser, needAdmin, async (req, res) => {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : istDateStr();
+  const all = await store.all('orders');
+  res.json(all.filter(o => o.date === date).sort((a, b) => a.createdAt.localeCompare(b.createdAt)));
+});
+app.get('/api/admin/totals', auth, currentUser, needAdmin, async (req, res) => {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : istDateStr();
+  const all = await store.all('orders');
+  const todays = all.filter(o => o.date === date);
+  const sum = k => todays.reduce((s, o) => s + o.items[k], 0);
+  const bananaUnits = sum('banana');
+  res.json({ date, fullCream: sum('fullCream'), toned: sum('toned'), bananaUnits, bananaKg: bananaUnits * 0.5, bread: sum('bread'), orderCount: todays.length, totalValue: todays.reduce((s, o) => s + o.total, 0), duty: await dutyFor(date) });
+});
+app.put('/api/admin/settings', auth, currentUser, needAdmin, async (req, res) => {
+  const s = await store.getSettings();
+  const p = req.body.prices || {};
+  for (const k of ['fullCream', 'toned', 'banana', 'bread']) if (p[k] !== undefined && !isNaN(+p[k]) && +p[k] >= 0) s.prices[k] = +p[k];
+  await store.saveSettings(s);
+  res.json(s);
+});
+app.post('/api/admin/qr', auth, currentUser, needAdmin, upload.single('qr'), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'QR image select karo' });
+  const s = await store.getSettings();
+  s.qrUrl = '/uploads/' + req.file.filename;
+  await store.saveSettings(s);
+  res.json(s);
+});
+
+// WhatsApp report
+app.get('/api/report', auth, currentUser, needAdmin, async (req, res) => {
+  const date = istDateStr();
+  const all = await store.all('orders');
+  const todays = all.filter(o => o.date === date);
+  const sum = k => todays.reduce((s2, o) => s2 + o.items[k], 0);
+  const bu = sum('banana');
+  const duty = await dutyFor(date);
+  const text = [
+    `*CampusDoodh - Aaj ka Report (${date})*`,
+    `Full Cream Milk: ${sum('fullCream')} x 500ml`,
+    `Toned Milk: ${sum('toned')} x 500ml`,
+    `Kela: ${bu} aadha kg (kul ${bu * 0.5} kg)`,
+    `Bread: ${sum('bread')} packet`,
+    `Total Orders: ${todays.length}`,
+    `Total Amount: Rs ${todays.reduce((s2, o) => s2 + o.total, 0)}`,
+    `Aaj doodh layenge: ${duty.allotted || '-'}`
+  ].join('\n');
+  res.json({ text, duty });
+});
+
+app.use((err, req, res, next) => {
+  if (err) return res.status(400).json({ error: err.message || 'Kuch galat ho gaya' });
+  next();
+});
+app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+
+initData().then(() => app.listen(PORT, () => console.log(`CampusDoodh running on http://localhost:${PORT}`)))
+  .catch(e => { console.error('Data init failed:', e); process.exit(1); });
