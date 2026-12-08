@@ -11,9 +11,31 @@ const PRODUCTS = [
   { key: 'bread', name: 'Bread', unit: 'Packet' },
   { key: 'dahi', name: 'Dahi (Curd)', unit: 'Packet' }
 ];
-function upiLink(total) {
+function upiParams(total) {
+  return `pa=${encodeURIComponent(settings.upiId)}&pn=${encodeURIComponent(settings.payeeName || 'CampusDoodh')}&am=${total}&cu=INR&tn=CampusDoodhOrder`;
+}
+function upiLink(total, app) {
   if (!settings || !settings.upiId || !(total > 0)) return '';
-  return `upi://pay?pa=${encodeURIComponent(settings.upiId)}&pn=${encodeURIComponent(settings.payeeName || 'CampusDoodh')}&am=${total}&cu=INR&tn=CampusDoodhOrder`;
+  const q = upiParams(total);
+  if (app === 'gpay') return `tez://upi/pay?${q}`;
+  if (app === 'phonepe') return `phonepe://pay?${q}`;
+  if (app === 'paytm') return `paytmmp://pay?${q}`;
+  return `upi://pay?${q}`;
+}
+// App-specific button: pehle usi app ka scheme try karo; agar ~1.8 sec me
+// page hidden nahi hua (matlab app installed nahi / khula nahi), toh generic
+// upi:// link khol do taaki UPI app chooser aa jaye.
+function payWithApp(e, appUrl, fallbackUrl) {
+  e.preventDefault();
+  let appOpened = false;
+  const onVis = () => { if (document.hidden) appOpened = true; };
+  document.addEventListener('visibilitychange', onVis);
+  window.location.href = appUrl;
+  setTimeout(() => {
+    document.removeEventListener('visibilitychange', onVis);
+    if (!appOpened && !document.hidden) window.location.href = fallbackUrl;
+  }, 1800);
+  return false;
 }
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); setTimeout(() => t.classList.add('hidden'), 3200); }
 async function api(path, opts = {}) {
@@ -117,8 +139,8 @@ function renderOrder() {
     <div class="card"><h3>💳 Payment</h3>
     ${settings.qrUrl ? `<img class="qrimg" src="${settings.qrUrl}" alt="UPI QR"><p class="muted" style="text-align:center">UPI QR scan karke ₹${t.total} pay karo</p>` : '<p class="muted">Admin ne abhi UPI QR nahi lagaya hai.</p>'}
     ${upiLink(t.total) ? `<div class="upibox"><a class="btn" href="${upiLink(t.total)}">📱 UPI App se Pay Karo — ₹${t.total}<br><small>(GPay / PhonePe / Paytm)</small></a>
-      <div class="upirow"><a class="btn secondary" href="${upiLink(t.total)}">GPay</a><a class="btn secondary" href="${upiLink(t.total)}">PhonePe</a><a class="btn secondary" href="${upiLink(t.total)}">Paytm</a></div>
-      <p class="muted" style="text-align:center">Button dabate hi tumhara UPI app ₹${t.total} ke saath khul jayega. Pay karke screenshot yahi upload karo.</p></div>` : ''}
+      <div class="upirow"><a class="btn secondary" href="${upiLink(t.total, 'gpay')}" onclick="return payWithApp(event, '${upiLink(t.total, 'gpay')}', '${upiLink(t.total)}')">GPay</a><a class="btn secondary" href="${upiLink(t.total, 'phonepe')}" onclick="return payWithApp(event, '${upiLink(t.total, 'phonepe')}', '${upiLink(t.total)}')">PhonePe</a><a class="btn secondary" href="${upiLink(t.total, 'paytm')}" onclick="return payWithApp(event, '${upiLink(t.total, 'paytm')}', '${upiLink(t.total)}')">Paytm</a></div>
+      <p class="muted" style="text-align:center">Apne app wala button dabao — wahi app ₹${t.total} ke saath khulega. Woh app na ho toh UPI chooser khul jayega. Pay karke screenshot yahi upload karo.</p></div>` : ''}
     <label class="muted">Payment Screenshot (mandatory)</label>
     <input type="file" id="shot" accept="image/*">
     <button class="btn" onclick="placeOrder()">✅ Order Place Karo</button></div>`;
