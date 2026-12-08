@@ -15,7 +15,16 @@ const MONGODB_URI = process.env.MONGODB_URI || '';
 
 const ROSTER = ['Satyam', 'Aryan', 'Vedant', 'Ansh', 'Shubham', 'Rohit', 'Diyanshu', 'Abhay', 'Sudhanshu'];
 const ANCHOR = '2026-12-06'; // Satyam day 1
-const DEFAULT_SETTINGS = { prices: { fullCream: 35, toned: 30, banana: 10, bread: 30 }, qrUrl: null };
+const DEFAULT_SETTINGS = { prices: { fullCream: 35, toned: 30, banana: 10, bread: 30, dahi: 10 }, qrUrl: null, upiId: '', payeeName: 'CampusDoodh' };
+function normalizeSettings(s) {
+  s = s || {};
+  return {
+    prices: { ...DEFAULT_SETTINGS.prices, ...(s.prices || {}) },
+    qrUrl: s.qrUrl || null,
+    upiId: String(s.upiId || '').trim(),
+    payeeName: String(s.payeeName || '').trim() || 'CampusDoodh'
+  };
+}
 
 // ---------- Date helpers (Asia/Kolkata) ----------
 function istNow() {
@@ -95,12 +104,13 @@ const store = {
     const db = loadJson(); db[coll] = (db[coll]||[]).filter(x => x.id !== id); saveJson();
   },
   async getSettings() {
-    if (mongo) { const s = await mongo.settings.findOne({ id: 'main' }); return s ? { prices: s.prices, qrUrl: s.qrUrl } : { ...DEFAULT_SETTINGS }; }
-    return loadJson().settings || { ...DEFAULT_SETTINGS };
+    if (mongo) { const s = await mongo.settings.findOne({ id: 'main' }); return normalizeSettings(s); }
+    return normalizeSettings(loadJson().settings);
   },
   async saveSettings(s) {
-    if (mongo) { await mongo.settings.updateOne({ id: 'main' }, { $set: { id: 'main', ...s } }, { upsert: true }); return; }
-    const db = loadJson(); db.settings = s; saveJson();
+    const clean = normalizeSettings(s);
+    if (mongo) { await mongo.settings.updateOne({ id: 'main' }, { $set: { id: 'main', ...clean } }, { upsert: true }); return; }
+    const db = loadJson(); db.settings = clean; saveJson();
   }
 };
 
@@ -205,15 +215,15 @@ app.post('/api/orders', auth, currentUser, needApproved, upload.single('screensh
   let items;
   try { items = JSON.parse(req.body.items || '{}'); } catch { return res.status(400).json({ error: 'Order items galat hain' }); }
   const q = k => Math.max(0, Math.min(99, parseInt(items[k] || 0, 10) || 0));
-  const order = { fullCream: q('fullCream'), toned: q('toned'), banana: q('banana'), bread: q('bread') };
-  if (order.fullCream + order.toned + order.banana + order.bread === 0) return res.status(400).json({ error: 'Kam se kam 1 item select karo' });
+  const order = { fullCream: q('fullCream'), toned: q('toned'), banana: q('banana'), bread: q('bread'), dahi: q('dahi') };
+  if (order.fullCream + order.toned + order.banana + order.bread + order.dahi === 0) return res.status(400).json({ error: 'Kam se kam 1 item select karo' });
   const today = istDateStr();
   const all = await store.all('orders');
   const myToday = all.filter(o => o.userId === req.user.id && o.date === today);
   const milkAlready = myToday.reduce((s, o) => s + o.items.fullCream + o.items.toned, 0);
   if (milkAlready + order.fullCream + order.toned > 2) return res.status(400).json({ error: 'Ek din me max 2 milk units (1 litre) hi milenge' });
   const s = await store.getSettings();
-  const subtotal = order.fullCream * s.prices.fullCream + order.toned * s.prices.toned + order.banana * s.prices.banana + order.bread * s.prices.bread;
+  const subtotal = order.fullCream * s.prices.fullCream + order.toned * s.prices.toned + order.banana * s.prices.banana + order.bread * s.prices.bread + order.dahi * s.prices.dahi;
   const fee = feeFor(req.user);
   const doc = { id: crypto.randomUUID(), userId: req.user.id, studentName: req.user.name, studentEmail: req.user.email, date: today, items: order, subtotal, fee, total: subtotal + fee, screenshot: '/uploads/' + req.file.filename, createdAt: new Date().toISOString() };
   await store.insert('orders', doc);
@@ -280,16 +290,22 @@ app.get('/api/admin/totals', auth, currentUser, needAdmin, async (req, res) => {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : istDateStr();
   const all = await store.all('orders');
   const todays = all.filter(o => o.date === date);
-  const sum = k => todays.reduce((s, o) => s + o.items[k], 0);
+  const sum = k => todays.reduce((s, o) => s + (o.items[k] || 0), 0);
   const bananaUnits = sum('banana');
-  res.json({ date, fullCream: sum('fullCream'), toned: sum('toned'), bananaUnits, bananaKg: bananaUnits * 0.5, bread: sum('bread'), orderCount: todays.length, totalValue: todays.reduce((s, o) => s + o.total, 0), duty: await dutyFor(date) });
+  res.json({ date, fullCream: sum('fullCream'), toned: sum('toned'), bananaUnits, bananaKg: bananaUnits * 0.5, bread: sum('bread'), dahi: sum('dahi'), orderCount: todays.length, totalValue: todays.reduce((s, o) => s + o.total, 0), duty: await dutyFor(date) });
 });
 app.put('/api/admin/settings', auth, currentUser, needAdmin, async (req, res) => {
   const s = await store.getSettings();
   const p = req.body.prices || {};
-  for (const k of ['fullCream', 'toned', 'banana', 'bread']) if (p[k] !== undefined && !isNaN(+p[k]) && +p[k] >= 0) s.prices[k] = +p[k];
+  for (const k of ['fullCream', 'toned', 'banana', 'bread', 'dahi']) if (p[k] !== undefined && !isNaN(+p[k]) && +p[k] >= 0) s.prices[k] = +p[k];
+  if (req.body.upiId !== undefined) {
+    const upi = String(req.body.upiId || '').trim();
+    if (upi && !/^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9]{2,}$/.test(upi)) return res.status(400).json({ error: 'UPI ID galat lag raha hai (e.g. 98xxxxxx@paytm)' });
+    s.upiId = upi;
+  }
+  if (req.body.payeeName !== undefined) s.payeeName = String(req.body.payeeName || '').trim().slice(0, 50) || 'CampusDoodh';
   await store.saveSettings(s);
-  res.json(s);
+  res.json(await store.getSettings());
 });
 app.post('/api/admin/qr', auth, currentUser, needAdmin, upload.single('qr'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'QR image select karo' });
@@ -304,7 +320,7 @@ app.get('/api/report', auth, currentUser, needAdmin, async (req, res) => {
   const date = istDateStr();
   const all = await store.all('orders');
   const todays = all.filter(o => o.date === date);
-  const sum = k => todays.reduce((s2, o) => s2 + o.items[k], 0);
+  const sum = k => todays.reduce((s2, o) => s2 + (o.items[k] || 0), 0);
   const bu = sum('banana');
   const duty = await dutyFor(date);
   const text = [
@@ -313,6 +329,7 @@ app.get('/api/report', auth, currentUser, needAdmin, async (req, res) => {
     `Toned Milk: ${sum('toned')} x 500ml`,
     `Kela: ${bu} aadha kg (kul ${bu * 0.5} kg)`,
     `Bread: ${sum('bread')} packet`,
+    `Dahi: ${sum('dahi')} packet`,
     `Total Orders: ${todays.length}`,
     `Total Amount: Rs ${todays.reduce((s2, o) => s2 + o.total, 0)}`,
     `Aaj doodh layenge: ${duty.allotted || '-'}`

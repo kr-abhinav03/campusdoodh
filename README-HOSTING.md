@@ -62,3 +62,5 @@ Local file hosting par permanent nahi rehti, isliye Render ke liye free MongoDB 
 - **Render ka free plan sone (sleep) jata hai** jab kuch der koi site nahi kholta. Isliye pehli baar kholne par site 30-60 second slow khul sakti hai — ghabrana mat, refresh karne par normal chalegi.
 - Order ka cutoff roz **4:00 PM** hai, uske baad order nahi lagega.
 - Admin tab se prices badal sakte ho aur apna UPI QR upload kar sakte ho.
+- **Dahi (Curd)** bhi products me hai — ₹10 per packet (Admin tab se price badal sakte ho).
+- **Direct UPI payment:** Admin Settings me apna **UPI ID** aur **Payee Name** daal do — phir checkout par students ko GPay / PhonePe / Paytm ke direct pay button dikhenge, button dabate hi unka UPI app order ke total ke saath khul jayega. Payment screenshot upload phir bhi mandatory rahega.
