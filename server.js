@@ -241,7 +241,7 @@ app.post('/api/orders', auth, currentUser, needApproved, upload.single('screensh
   const s = await store.getSettings();
   const subtotal = order.fullCream * s.prices.fullCream + order.toned * s.prices.toned + order.banana * s.prices.banana + order.bread * s.prices.bread + order.dahi * s.prices.dahi;
   const fee = feeFor(req.user);
-  const doc = { id: crypto.randomUUID(), userId: req.user.id, studentName: req.user.name, studentEmail: req.user.email, date: today, items: order, subtotal, fee, total: subtotal + fee, screenshot: '/uploads/' + req.file.filename, createdAt: new Date().toISOString() };
+  const doc = { id: crypto.randomUUID(), userId: req.user.id, studentName: req.user.name, studentEmail: req.user.email, date: today, items: order, subtotal, fee, total: subtotal + fee, paid: false, screenshot: '/uploads/' + req.file.filename, createdAt: new Date().toISOString() };
   await store.insert('orders', doc);
   res.json({ order: doc });
 });
@@ -325,6 +325,32 @@ app.get('/api/admin/orders', auth, currentUser, needAdmin, async (req, res) => {
   const all = await store.all('orders');
   res.json(all.filter(o => o.date === date).sort((a, b) => a.createdAt.localeCompare(b.createdAt)));
 });
+// Khata / Payment tracking: order ko paid/unpaid mark karna
+app.post('/api/admin/orders/:id/paid', auth, currentUser, needAdmin, async (req, res) => {
+  const all = await store.all('orders');
+  const target = all.find(o => o.id === req.params.id);
+  if (!target) return res.status(404).json({ error: 'Order nahi mila' });
+  const paid = !!(req.body && req.body.paid);
+  await store.update('orders', target.id, { paid });
+  res.json({ ok: true, paid });
+});
+// Khata: saare unpaid orders, student-wise summary ke saath
+app.get('/api/admin/khata', auth, currentUser, needAdmin, async (req, res) => {
+  const all = await store.all('orders');
+  const unpaid = all.filter(o => !o.paid).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const byStudent = {};
+  for (const o of unpaid) {
+    const k = o.studentName || 'Unknown';
+    if (!byStudent[k]) byStudent[k] = { name: k, orders: 0, total: 0 };
+    byStudent[k].orders += 1; byStudent[k].total += o.total || 0;
+  }
+  res.json({
+    totalBaki: unpaid.reduce((s, o) => s + (o.total || 0), 0),
+    count: unpaid.length,
+    students: Object.values(byStudent).sort((a, b) => b.total - a.total),
+    orders: unpaid.slice(0, 100)
+  });
+});
 app.get('/api/admin/totals', auth, currentUser, needAdmin, async (req, res) => {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : istDateStr();
   const all = await store.all('orders');
@@ -374,6 +400,8 @@ app.get('/api/report', auth, currentUser, needAdmin, async (req, res) => {
     `Dahi: ${sum('dahi')} packet`,
     `Total Orders: ${todays.length}`,
     `Total Amount: Rs ${todays.reduce((s2, o) => s2 + o.total, 0)}`,
+    `Paid: ${todays.filter(o => o.paid).length} orders (Rs ${todays.filter(o => o.paid).reduce((s2, o) => s2 + o.total, 0)})`,
+    `Payment Baki: ${todays.filter(o => !o.paid).length} orders (Rs ${todays.filter(o => !o.paid).reduce((s2, o) => s2 + o.total, 0)})`,
     `Aaj doodh layenge: ${duty.allotted || '-'}`
   ].join('\n');
   res.json({ text, duty });

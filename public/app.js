@@ -233,14 +233,14 @@ async function renderHistory() {
   const orders = await api('/api/my-orders');
   app.innerHTML = tabsHtml() + `<div class="card"><h2>📦 My Orders</h2>
     ${orders.length ? orders.map(o => `<div style="border-bottom:1px solid var(--border);padding:10px 0">
-      <b>${esc(o.date)}</b> — ₹${o.total} <span class="badge green">Fee ₹${o.fee}</span><br>
+      <b>${esc(o.date)}</b> — ₹${o.total} <span class="badge green">Fee ₹${o.fee}</span> ${o.paid ? '<span class="badge green">💰 Paid</span>' : '<span class="badge">⏳ Payment Baki</span>'}<br>
       <small class="muted">${o.items.fullCream ? `Full Cream x${o.items.fullCream} • ` : ''}${o.items.toned ? `Toned x${o.items.toned} • ` : ''}${o.items.banana ? `Kela ${o.items.banana} aadha kg (kul ${o.items.banana * 0.5} kg) • ` : ''}${o.items.bread ? `Bread x${o.items.bread} • ` : ''}${o.items.dahi ? `Dahi x${o.items.dahi} packet` : ''}</small><br>
       <a href="${o.screenshot}" target="_blank">Screenshot dekho</a></div>`).join('') : '<p class="muted">Abhi tak koi order nahi hai.</p>'}
     </div>`;
 }
 async function renderAdmin() {
   app.innerHTML = tabsHtml() + '<div class="card"><div class="skeleton"></div></div>';
-  const [totals, users, orders] = await Promise.all([api('/api/admin/totals'), api('/api/admin/users'), api('/api/admin/orders')]);
+  const [totals, users, orders, khata] = await Promise.all([api('/api/admin/totals'), api('/api/admin/users'), api('/api/admin/orders'), api('/api/admin/khata')]);
   const pending = users.filter(u => u.status === 'pending'), others = users.filter(u => u.status !== 'pending');
   app.innerHTML = tabsHtml() + `
     <div class="card"><h2>⚙️ Admin — Aaj ka Hisaab (${esc(totals.date)})</h2>
@@ -262,7 +262,9 @@ async function renderAdmin() {
       ${others.map(u => `<div class="userrow"><div class="uinfo2"><b>${esc(u.name)}</b> ${u.role === 'admin' ? '<span class="badge green">ADMIN</span>' : ''}<br><small class="muted">${esc(u.email)}</small><br><span class="badge ${u.status === 'approved' ? 'green' : 'red'}">${esc(u.status)}</span> <small class="muted">Fee ₹${u.fee}${u.customFee !== null && u.customFee !== undefined ? ' (custom set)' : ' (default rule)'}</small></div>
       ${u.role !== 'admin' ? `<div class="uact"><label class="muted">Fee ₹</label><input type="number" class="feeinput" id="fee-${u.id}" min="0" max="1000" placeholder="${u.fee}"><span><button class="btn secondary" onclick="setFee('${u.id}')">Fee Set Karo</button> <button class="btn secondary" onclick="clearFee('${u.id}')">Auto</button> ${u.status === 'blocked' ? `<button class="btn secondary" onclick="userAct('${u.id}','unblock')">Unblock</button>` : `<button class="btn danger" onclick="userAct('${u.id}','block')">Block</button>`}</span></div>` : ''}</div>`).join('')}</div>
     <div class="card"><h3>🧾 Aaj ke Orders</h3>
-      ${orders.length ? orders.map(o => `<div style="border-bottom:1px solid var(--border);padding:8px 0"><b>${esc(o.studentName)}</b> <small class="muted">${esc(o.studentEmail)}</small><br><small>${o.items.fullCream ? `FC x${o.items.fullCream} ` : ''}${o.items.toned ? `Toned x${o.items.toned} ` : ''}${o.items.banana ? `Kela ${o.items.banana} aadha kg (${o.items.banana * 0.5} kg) ` : ''}${o.items.bread ? `Bread x${o.items.bread} ` : ''}${o.items.dahi ? `Dahi x${o.items.dahi} packet` : ''}</small> — <b>₹${o.total}</b> (fee ₹${o.fee}) • <a href="${o.screenshot}" target="_blank">Screenshot</a></div>`).join('') : '<p class="muted">Aaj abhi koi order nahi aaya.</p>'}</div>
+      ${orders.length ? orders.map(o => `<div style="border-bottom:1px solid var(--border);padding:8px 0"><b>${esc(o.studentName)}</b> <small class="muted">${esc(o.studentEmail)}</small> ${o.paid ? '<span class="badge green">💰 Paid</span>' : '<span class="badge">⏳ Payment Baki</span>'}<br><small>${itemsShort(o)}</small> — <b>₹${o.total}</b> (fee ₹${o.fee}) • <a href="${o.screenshot}" target="_blank">Screenshot</a> • <button class="btn ${o.paid ? 'secondary' : ''} small" onclick="togglePaid('${o.id}', ${!o.paid})">${o.paid ? '↩ Unpaid Karo' : '✓ Paid Mark Karo'}</button></div>`).join('') : '<p class="muted">Aaj abhi koi order nahi aaya.</p>'}</div>
+    <div class="card"><h3>📒 Khata — Payment Tracking</h3>
+      ${khataHtml(khata)}</div>
     <div class="card"><h3>💰 Prices Settings (₹)</h3>
       ${PRODUCTS.map(p => `<label class="muted">${p.name} / ${p.unit}</label><input type="number" id="pr-${p.key}" value="${settings.prices[p.key]}">`).join('')}
       <button class="btn" onclick="savePrices()">Prices Save Karo</button>
@@ -317,6 +319,21 @@ async function uploadQr() {
     const fd = new FormData(); fd.append('qr', blob, 'qr.jpg');
     settings = await api('/api/admin/qr', { method: 'POST', body: fd }); toast('QR upload ho gaya — ab ye permanent save hai'); renderAdmin();
   } catch (e) { toast(e.message); }
+}
+function itemsShort(o) {
+  return `${o.items.fullCream ? `FC x${o.items.fullCream} ` : ''}${o.items.toned ? `Toned x${o.items.toned} ` : ''}${o.items.banana ? `Kela ${o.items.banana} aadha kg (${o.items.banana * 0.5} kg) ` : ''}${o.items.bread ? `Bread x${o.items.bread} ` : ''}${o.items.dahi ? `Dahi x${o.items.dahi} packet` : ''}`;
+}
+async function togglePaid(id, paid) {
+  try { await api('/api/admin/orders/' + id + '/paid', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paid }) }); toast(paid ? 'Paid mark ho gaya ✓' : 'Unpaid mark ho gaya'); renderAdmin(); }
+  catch (e) { toast(e.message); }
+}
+function khataHtml(k) {
+  if (!k || !k.count) return '<p class="muted">🎉 Koi payment baki nahi hai — sab clear!</p>';
+  const studs = k.students.map(s => `<div class="totalrow"><span><b>${esc(s.name)}</b> <small class="muted">(${s.orders} order)</small></span><b>₹${s.total}</b></div>`).join('');
+  const ords = k.orders.map(o => `<div style="border-bottom:1px solid var(--border);padding:8px 0"><b>${esc(o.studentName)}</b> <small class="muted">${esc(o.date)}</small><br><small>${itemsShort(o)}</small> — <b>₹${o.total}</b> <button class="btn small" onclick="togglePaid('${o.id}', true)">✓ Paid Mark Karo</button></div>`).join('');
+  return `<div class="totalrow" style="font-size:16px"><span><b>Kul Payment Baki</b> <small class="muted">(${k.count} orders)</small></span><b>₹${k.totalBaki}</b></div>
+  <h4 style="margin:14px 0 4px">Student-wise Baki</h4>${studs}
+  <h4 style="margin:16px 0 4px">Baki Orders (naye pehle)</h4>${ords}`;
 }
 async function copyReport() {
   try { const r = await api('/api/report'); await navigator.clipboard.writeText(r.text); toast('WhatsApp report copy ho gaya 📋'); }
