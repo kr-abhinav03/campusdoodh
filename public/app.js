@@ -5,45 +5,17 @@ let token = localStorage.getItem('cd-token') || '';
 let me = null, settings = null, duty = null, tab = 'order';
 let qty = { fullCream: 0, toned: 0, banana: 0, bread: 0, dahi: 0 };
 const PRODUCTS = [
-  { key: 'fullCream', name: 'Amul Full Cream Milk', unit: '500 ml', icon: '🥛', img: '/img/fullcream.jpg', cat: 'Milk' },
-  { key: 'toned', name: 'Amul Toned Milk', unit: '500 ml', icon: '🥛', img: '/img/toned.jpg', cat: 'Milk' },
-  { key: 'banana', name: 'Banana', unit: '500gm', icon: '🍌', img: '/img/banana.jpg', cat: 'Fruits' },
+  { key: 'fullCream', name: 'Full Cream Milk', unit: '500 ml', icon: '🥛', img: '/img/fullcream.jpg', cat: 'Milk' },
+  { key: 'toned', name: 'Toned Milk', unit: '500 ml', icon: '🥛', img: '/img/toned.jpg', cat: 'Milk' },
+  { key: 'banana', name: 'Kela (Banana)', unit: 'Aadha Kg (500g)', icon: '🍌', img: '/img/banana.jpg', cat: 'Fruits' },
   { key: 'bread', name: 'Bread', unit: 'Packet', icon: '🍞', img: '/img/bread.jpg', cat: 'Bakery' },
-  { key: 'dahi', name: 'Curd', unit: 'Packet', icon: '🥣', img: '/img/dahi.jpg', cat: 'Dairy' }
+  { key: 'dahi', name: 'Dahi (Curd)', unit: 'Packet', icon: '🥣', img: '/img/dahi.jpg', cat: 'Dairy' }
 ];
 const CATS = ['All', 'Milk', 'Fruits', 'Bakery', 'Dairy'];
 let searchQ = '', activeCat = 'All';
-function upiParams(total) {
-  return `pa=${encodeURIComponent(settings.upiId)}&pn=${encodeURIComponent(settings.payeeName || 'CampusDoodh')}&am=${total}&cu=INR&tn=CampusDoodhOrder`;
-}
-function upiLink(total, app) {
-  if (!settings || !settings.upiId || !(total > 0)) return '';
-  const q = upiParams(total);
-  // App-specific buttons: Android Chrome intent URL jo seedha usi app ke
-  // package ko UPI scheme ke saath target karta hai. (App ke apne custom
-  // scheme — tez://, phonepe://, paytmmp:// — PhonePe security reasons se
-  // block kar deta hai, isliye intent wala tareeka use ho raha hai.)
-  // '#' aur ';' ko encode NAHI karna hai — wahi intent ka hissa hain.
-  if (app === 'gpay') return `intent://pay?${q}#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end`;
-  if (app === 'phonepe') return `intent://pay?${q}#Intent;scheme=upi;package=in.phonepe.android;end`;
-  if (app === 'paytm') return `intent://pay?${q}#Intent;scheme=upi;package=net.one97.paytm;end`;
-  return `upi://pay?${q}`;
-}
-// App-specific button: pehle usi app ka intent try karo; agar ~1.8 sec me
-// page hidden nahi hua (matlab app installed nahi / khula nahi), toh generic
-// upi:// link khol do taaki UPI app chooser aa jaye.
-function payWithApp(e, appUrl, fallbackUrl) {
-  e.preventDefault();
-  let appOpened = false;
-  const onVis = () => { if (document.hidden) appOpened = true; };
-  document.addEventListener('visibilitychange', onVis);
-  window.location.href = appUrl;
-  setTimeout(() => {
-    document.removeEventListener('visibilitychange', onVis);
-    if (!appOpened && !document.hidden) window.location.href = fallbackUrl;
-  }, 1800);
-  return false;
-}
+// Note: Direct UPI app buttons (GPay/PhonePe/Paytm) 2026-12-09 ko hata diye gaye
+// hain — PhonePe "security reasons" se block kar raha tha aur baaki apps bhi
+// reliably nahi khul rahe the. Payment sirf QR scan (ya UPI ID manually) se hoga.
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); setTimeout(() => t.classList.add('hidden'), 3200); }
 async function api(path, opts = {}) {
   const r = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + token } });
@@ -172,10 +144,8 @@ function payHtml() {
   const t = totals();
   return `<h3>💳 Payment</h3>
     <p class="muted" style="margin-bottom:10px">Payment screenshot reference ke liye liya jata hai — ye automatic bank verification nahi hai.</p>
-    ${settings.qrUrl ? `<img class="qrimg" src="${settings.qrUrl}" alt="UPI QR"><p class="muted" style="text-align:center">UPI QR scan karke ₹${t.total} pay karo</p>` : '<p class="muted">Admin ne abhi UPI QR nahi lagaya hai.</p>'}
-    ${upiLink(t.total) ? `<div class="upibox"><a class="btn" href="${upiLink(t.total)}">📱 UPI App se Pay Karo — ₹${t.total}<br><small>(GPay / PhonePe / Paytm)</small></a>
-      <div class="upirow"><a class="btn secondary" href="${upiLink(t.total, 'gpay')}" onclick="return payWithApp(event, '${upiLink(t.total, 'gpay')}', '${upiLink(t.total)}')">GPay</a><a class="btn secondary" href="${upiLink(t.total, 'phonepe')}" onclick="return payWithApp(event, '${upiLink(t.total, 'phonepe')}', '${upiLink(t.total)}')">PhonePe</a><a class="btn secondary" href="${upiLink(t.total, 'paytm')}" onclick="return payWithApp(event, '${upiLink(t.total, 'paytm')}', '${upiLink(t.total)}')">Paytm</a></div>
-      <p class="muted" style="text-align:center">Apne app wala button dabao — wahi app ₹${t.total} ke saath khulega. Woh app na ho toh UPI chooser khul jayega. Pay karke screenshot yahi upload karo.</p></div>` : ''}
+    ${settings.qrUrl ? `<img class="qrimg" src="${settings.qrUrl}" alt="UPI QR"><p class="muted" style="text-align:center">UPI QR scan karke <b>₹${t.total}</b> pay karo — kisi bhi UPI app se (GPay / PhonePe / Paytm).</p>` : '<p class="muted">Admin ne abhi UPI QR nahi lagaya hai.</p>'}
+    ${settings.upiId ? `<p class="muted" style="text-align:center;margin-top:8px">Phone se hi pay karna hai toh apne UPI app me ye ID manually daalo:<br><b style="color:var(--deep);font-size:15px">${esc(settings.upiId)}</b> — amount ₹${t.total}</p>` : ''}
     <label class="muted">Payment Screenshot (mandatory)</label>
     <input type="file" id="shot" accept="image/*">
     <button class="btn" onclick="placeOrder()">✅ Order Place Karo</button>`;
@@ -283,7 +253,7 @@ async function renderAdmin() {
       <input id="upiId" placeholder="e.g. 98xxxxxx@paytm" value="${esc(settings.upiId || '')}">
       <label class="muted">Payee Name (payment app me dikhega)</label>
       <input id="payeeName" placeholder="CampusDoodh" value="${esc(settings.payeeName || 'CampusDoodh')}">
-      ${settings.upiId ? '<p class="muted">UPI ID set hai — checkout par students ko GPay / PhonePe / Paytm direct pay buttons dikhenge.</p>' : '<p class="muted">Note: UPI ID daalne ke baad hi checkout par direct UPI app pay buttons dikhenge.</p>'}
+      ${settings.upiId ? '<p class="muted">UPI ID set hai — checkout par QR ke neeche students ko ye UPI ID text me dikhegi, taaki wo apne UPI app me manually daalkar pay kar sakein. (Direct app buttons hata diye gaye hain — payment sirf QR se hoga.)</p>' : '<p class="muted">Note: UPI ID daalne par checkout par QR ke neeche ye ID text me bhi dikhegi (manual payment ke liye).</p>'}
       <button class="btn" onclick="saveUpi()">UPI Settings Save Karo</button>
       <h3 style="margin-top:18px">📷 UPI QR Upload</h3>
       ${settings.qrUrl ? `<img class="qrimg" src="${settings.qrUrl}">` : '<p class="muted">Abhi QR nahi laga hai.</p>'}
