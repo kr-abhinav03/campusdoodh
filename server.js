@@ -46,7 +46,14 @@ function scheduledIndex(dateStr) {
 function firstName(name) { return String(name || '').trim().split(/\s+/)[0].toLowerCase(); }
 function rosterMatch(name) {
   const fn = firstName(name);
-  return ROSTER.find(r => r.toLowerCase() === fn) || null;
+  const m = ROSTER.find(r => r.toLowerCase() === fn) || null;
+  // Divyanshu naam ke aur students bhi ho sakte hain — ₹1 fee / leave sirf
+  // Divyanshu Kumar Singh ko milega, isliye uske liye full naam match zaroori hai.
+  if (m === 'Divyanshu') {
+    const full = String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    return full === 'divyanshu kumar singh' ? m : null;
+  }
+  return m;
 }
 function isAbhinav(name) {
   const n = String(name || '').trim().toLowerCase();
