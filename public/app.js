@@ -5,15 +5,42 @@ let token = localStorage.getItem('cd-token') || '';
 let me = null, settings = null, duty = null, tab = 'order';
 let qty = { fullCream: 0, toned: 0, banana: 0, bread: 0, dahi: 0 };
 const PRODUCTS = [
-  { key: 'fullCream', name: 'Full Cream Milk', unit: '500 ml' },
-  { key: 'toned', name: 'Toned Milk', unit: '500 ml' },
-  { key: 'banana', name: 'Kela (Banana)', unit: 'Aadha Kg (500g)' },
-  { key: 'bread', name: 'Bread', unit: 'Packet' },
-  { key: 'dahi', name: 'Dahi (Curd)', unit: 'Packet' }
+  { key: 'fullCream', name: 'Full Cream Milk', unit: '500 ml', icon: '🥛' },
+  { key: 'toned', name: 'Toned Milk', unit: '500 ml', icon: '🥛' },
+  { key: 'banana', name: 'Kela (Banana)', unit: 'Aadha Kg (500g)', icon: '🍌' },
+  { key: 'bread', name: 'Bread', unit: 'Packet', icon: '🍞' },
+  { key: 'dahi', name: 'Dahi (Curd)', unit: 'Packet', icon: '🥣' }
 ];
-function upiLink(total) {
+function upiParams(total) {
+  return `pa=${encodeURIComponent(settings.upiId)}&pn=${encodeURIComponent(settings.payeeName || 'CampusDoodh')}&am=${total}&cu=INR&tn=CampusDoodhOrder`;
+}
+function upiLink(total, app) {
   if (!settings || !settings.upiId || !(total > 0)) return '';
-  return `upi://pay?pa=${encodeURIComponent(settings.upiId)}&pn=${encodeURIComponent(settings.payeeName || 'CampusDoodh')}&am=${total}&cu=INR&tn=CampusDoodhOrder`;
+  const q = upiParams(total);
+  // App-specific buttons: Android Chrome intent URL jo seedha usi app ke
+  // package ko UPI scheme ke saath target karta hai. (App ke apne custom
+  // scheme — tez://, phonepe://, paytmmp:// — PhonePe security reasons se
+  // block kar deta hai, isliye intent wala tareeka use ho raha hai.)
+  // '#' aur ';' ko encode NAHI karna hai — wahi intent ka hissa hain.
+  if (app === 'gpay') return `intent://pay?${q}#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end`;
+  if (app === 'phonepe') return `intent://pay?${q}#Intent;scheme=upi;package=in.phonepe.android;end`;
+  if (app === 'paytm') return `intent://pay?${q}#Intent;scheme=upi;package=net.one97.paytm;end`;
+  return `upi://pay?${q}`;
+}
+// App-specific button: pehle usi app ka intent try karo; agar ~1.8 sec me
+// page hidden nahi hua (matlab app installed nahi / khula nahi), toh generic
+// upi:// link khol do taaki UPI app chooser aa jaye.
+function payWithApp(e, appUrl, fallbackUrl) {
+  e.preventDefault();
+  let appOpened = false;
+  const onVis = () => { if (document.hidden) appOpened = true; };
+  document.addEventListener('visibilitychange', onVis);
+  window.location.href = appUrl;
+  setTimeout(() => {
+    document.removeEventListener('visibilitychange', onVis);
+    if (!appOpened && !document.hidden) window.location.href = fallbackUrl;
+  }, 1800);
+  return false;
 }
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); setTimeout(() => t.classList.add('hidden'), 3200); }
 async function api(path, opts = {}) {
@@ -105,20 +132,22 @@ function totals() {
 }
 function renderOrder() {
   const t = totals();
-  app.innerHTML = tabsHtml() + dutyHero() + `<div id="oerr"></div><div class="card"><h2>🛒 Aaj ka Order</h2>
-    <p class="muted">Cutoff: 4:00 PM • Ek din me max 2 milk units (1 litre)</p><br>
-    ${PRODUCTS.map(p => `<div class="product"><div class="pinfo"><b>${p.name}</b><br><small class="muted">₹${settings.prices[p.key]} / ${p.unit}</small></div>
-      <div class="stepper"><button onclick="chQty('${p.key}',-1)">−</button><span class="qty" id="q-${p.key}">${qty[p.key]}</span><button onclick="chQty('${p.key}',1)">+</button></div></div><hr style="border:none;border-top:1px solid var(--border);margin:10px 0">`).join('')}
+  app.innerHTML = tabsHtml() + dutyHero() + `<div class="deadline">⏰ Today's order closes at <b>4:00 PM</b> — Add what you need for this evening.</div><div id="oerr"></div><div class="card"><h2>🛒 Aaj ka Order</h2>
+    <p class="muted">Ek din me max 2 milk units — dono doodh milakar kul 1 litre tak.</p><br>
+    ${PRODUCTS.map(p => `<div class="product"><div class="picon">${p.icon}</div><div class="pinfo"><b>${p.name}</b><br><small class="muted">₹${settings.prices[p.key]} / ${p.unit}</small></div>
+      <div class="stepper"><button onclick="chQty('${p.key}',-1)" aria-label="kam karo">−</button><span class="qty" id="q-${p.key}">${qty[p.key]}</span><button onclick="chQty('${p.key}',1)" aria-label="badhao">+</button></div></div><hr style="border:none;border-top:1px solid var(--border);margin:10px 0">`).join('')}
     <div class="totalrow"><span>Subtotal</span><span>₹${t.sub}</span></div>
-    <div class="totalrow"><span>Order Fee ${me.fee === 1 ? '(Duty/Admin ₹1)' : '(₹5)'}</span><span>₹${t.sub > 0 ? t.fee : 0}</span></div>
+    <div class="totalrow"><span>Order Fee <small class="muted">(ek order par ek baar)</small></span><span>₹${t.sub > 0 ? t.fee : 0}</span></div>
     <div class="totalrow grand"><span>Total</span><span>₹${t.total}</span></div>
     ${qty.banana ? `<p class="muted">Kela: ${qty.banana} aadha kg (kul ${qty.banana * 0.5} kg)</p>` : ''}
     </div>
-    <div class="card"><h3>💳 Payment</h3>
+    ${t.total > 0 ? `<div class="cartbar"><span>Total <b>₹${t.total}</b></span><button class="btn small" onclick="document.getElementById('paycard').scrollIntoView({behavior:'smooth'})">Payment Par Jao ↓</button></div>` : ''}
+    <div class="card" id="paycard"><h3>💳 Payment</h3>
+    <p class="muted" style="margin-bottom:10px">Payment screenshot reference ke liye liya jata hai — ye automatic bank verification nahi hai.</p>
     ${settings.qrUrl ? `<img class="qrimg" src="${settings.qrUrl}" alt="UPI QR"><p class="muted" style="text-align:center">UPI QR scan karke ₹${t.total} pay karo</p>` : '<p class="muted">Admin ne abhi UPI QR nahi lagaya hai.</p>'}
     ${upiLink(t.total) ? `<div class="upibox"><a class="btn" href="${upiLink(t.total)}">📱 UPI App se Pay Karo — ₹${t.total}<br><small>(GPay / PhonePe / Paytm)</small></a>
-      <div class="upirow"><a class="btn secondary" href="${upiLink(t.total)}">GPay</a><a class="btn secondary" href="${upiLink(t.total)}">PhonePe</a><a class="btn secondary" href="${upiLink(t.total)}">Paytm</a></div>
-      <p class="muted" style="text-align:center">Button dabate hi tumhara UPI app ₹${t.total} ke saath khul jayega. Pay karke screenshot yahi upload karo.</p></div>` : ''}
+      <div class="upirow"><a class="btn secondary" href="${upiLink(t.total, 'gpay')}" onclick="return payWithApp(event, '${upiLink(t.total, 'gpay')}', '${upiLink(t.total)}')">GPay</a><a class="btn secondary" href="${upiLink(t.total, 'phonepe')}" onclick="return payWithApp(event, '${upiLink(t.total, 'phonepe')}', '${upiLink(t.total)}')">PhonePe</a><a class="btn secondary" href="${upiLink(t.total, 'paytm')}" onclick="return payWithApp(event, '${upiLink(t.total, 'paytm')}', '${upiLink(t.total)}')">Paytm</a></div>
+      <p class="muted" style="text-align:center">Apne app wala button dabao — wahi app ₹${t.total} ke saath khulega. Woh app na ho toh UPI chooser khul jayega. Pay karke screenshot yahi upload karo.</p></div>` : ''}
     <label class="muted">Payment Screenshot (mandatory)</label>
     <input type="file" id="shot" accept="image/*">
     <button class="btn" onclick="placeOrder()">✅ Order Place Karo</button></div>`;
@@ -188,9 +217,12 @@ async function renderAdmin() {
         <div class="kpi"><div class="n">₹${totals.totalValue}</div>Total Amount</div>
       </div><br><button class="btn" onclick="copyReport()">📋 WhatsApp Report Copy Karo</button></div>
     <div class="card"><h3>👥 Pending Approvals (${pending.length})</h3>
-      ${pending.length ? pending.map(u => `<div class="totalrow"><span><b>${esc(u.name)}</b><br><small class="muted">${esc(u.email)} • Fee ₹${u.fee}</small></span><span><button class="btn secondary" onclick="userAct('${u.id}','approve')">Approve</button> <button class="btn danger" onclick="userAct('${u.id}','reject')">Reject</button></span></div>`).join('') : '<p class="muted">Koi pending nahi hai.</p>'}
+      <p class="muted" style="margin-bottom:10px">Approve karne se pehle bande ka order fee select karo — default rule se rakhna hai toh box khaali chhod do.</p>
+      ${pending.length ? pending.map(u => `<div class="userrow"><div class="uinfo2"><b>${esc(u.name)}</b><br><small class="muted">${esc(u.email)}</small><br><span class="badge">Pending</span> <small class="muted">Default fee: ₹${u.fee}</small></div>
+      <div class="uact"><label class="muted">Fee ₹</label><input type="number" class="feeinput" id="fee-${u.id}" min="0" max="1000" placeholder="${u.fee}"><span><button class="btn secondary" onclick="userAct('${u.id}','approve')">Approve</button> <button class="btn danger" onclick="userAct('${u.id}','reject')">Reject</button></span></div></div>`).join('') : '<p class="muted">Koi pending nahi hai.</p>'}
       <h3 style="margin-top:16px">Sab Users</h3>
-      ${others.map(u => `<div class="totalrow"><span><b>${esc(u.name)}</b> ${u.role === 'admin' ? '<span class="badge green">ADMIN</span>' : ''}<br><small class="muted">${esc(u.email)} • ${esc(u.status)} • Fee ₹${u.fee}</small></span>${u.role !== 'admin' ? (u.status === 'blocked' ? `<button class="btn secondary" onclick="userAct('${u.id}','unblock')">Unblock</button>` : `<button class="btn danger" onclick="userAct('${u.id}','block')">Block</button>`) : ''}</div>`).join('')}</div>
+      ${others.map(u => `<div class="userrow"><div class="uinfo2"><b>${esc(u.name)}</b> ${u.role === 'admin' ? '<span class="badge green">ADMIN</span>' : ''}<br><small class="muted">${esc(u.email)}</small><br><span class="badge ${u.status === 'approved' ? 'green' : 'red'}">${esc(u.status)}</span> <small class="muted">Fee ₹${u.fee}${u.customFee !== null && u.customFee !== undefined ? ' (custom set)' : ' (default rule)'}</small></div>
+      ${u.role !== 'admin' ? `<div class="uact"><label class="muted">Fee ₹</label><input type="number" class="feeinput" id="fee-${u.id}" min="0" max="1000" placeholder="${u.fee}"><span><button class="btn secondary" onclick="setFee('${u.id}')">Fee Set Karo</button> <button class="btn secondary" onclick="clearFee('${u.id}')">Auto</button> ${u.status === 'blocked' ? `<button class="btn secondary" onclick="userAct('${u.id}','unblock')">Unblock</button>` : `<button class="btn danger" onclick="userAct('${u.id}','block')">Block</button>`}</span></div>` : ''}</div>`).join('')}</div>
     <div class="card"><h3>🧾 Aaj ke Orders</h3>
       ${orders.length ? orders.map(o => `<div style="border-bottom:1px solid var(--border);padding:8px 0"><b>${esc(o.studentName)}</b> <small class="muted">${esc(o.studentEmail)}</small><br><small>${o.items.fullCream ? `FC x${o.items.fullCream} ` : ''}${o.items.toned ? `Toned x${o.items.toned} ` : ''}${o.items.banana ? `Kela ${o.items.banana} aadha kg (${o.items.banana * 0.5} kg) ` : ''}${o.items.bread ? `Bread x${o.items.bread} ` : ''}${o.items.dahi ? `Dahi x${o.items.dahi} packet` : ''}</small> — <b>₹${o.total}</b> (fee ₹${o.fee}) • <a href="${o.screenshot}" target="_blank">Screenshot</a></div>`).join('') : '<p class="muted">Aaj abhi koi order nahi aaya.</p>'}</div>
     <div class="card"><h3>💰 Prices Settings (₹)</h3>
@@ -207,7 +239,22 @@ async function renderAdmin() {
       ${settings.qrUrl ? `<img class="qrimg" src="${settings.qrUrl}">` : '<p class="muted">Abhi QR nahi laga hai.</p>'}
       <input type="file" id="qrfile" accept="image/*"><button class="btn secondary" onclick="uploadQr()">QR Upload Karo</button></div>`;
 }
-async function userAct(id, act) { try { await api(`/api/admin/users/${id}/${act}`, { method: 'POST' }); toast('Ho gaya: ' + act); renderAdmin(); } catch (e) { toast(e.message); } }
+async function userAct(id, act) {
+  const opts = { method: 'POST' };
+  if (act === 'approve') {
+    const inp = document.getElementById('fee-' + id);
+    if (inp && inp.value !== '') { opts.headers = { 'Content-Type': 'application/json' }; opts.body = JSON.stringify({ fee: Number(inp.value) }); }
+  }
+  try { await api(`/api/admin/users/${id}/${act}`, opts); toast('Ho gaya: ' + act); renderAdmin(); } catch (e) { toast(e.message); }
+}
+async function setFee(id) {
+  const inp = document.getElementById('fee-' + id);
+  if (!inp || inp.value === '') return toast('Pehle fee ka amount likho (₹ me)');
+  try { const r = await api(`/api/admin/users/${id}/setfee`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fee: Number(inp.value) }) }); toast('Fee set ho gaya: ₹' + r.fee); renderAdmin(); } catch (e) { toast(e.message); }
+}
+async function clearFee(id) {
+  try { await api(`/api/admin/users/${id}/setfee`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fee: null }) }); toast('Fee wapas default rule par ho gaya'); renderAdmin(); } catch (e) { toast(e.message); }
+}
 async function savePrices() {
   const prices = {}; PRODUCTS.forEach(p => prices[p.key] = +$('#pr-' + p.key).value || 0);
   try { settings = await api('/api/admin/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prices }) }); toast('Prices save ho gaye'); } catch (e) { toast(e.message); }

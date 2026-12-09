@@ -60,6 +60,8 @@ function isAbhinav(name) {
   return n === 'abhinav' || n === 'abhinav kumar';
 }
 function feeFor(user) {
+  // Admin ne approval ke time / baad me custom fee set kiya hai toh wahi lagega
+  if (typeof user.customFee === 'number' && user.customFee >= 0) return user.customFee;
   if (user.role === 'admin' || isAbhinav(user.name) || rosterMatch(user.name)) return 1;
   return 5;
 }
@@ -170,7 +172,7 @@ function needAdmin(req, res, next) {
   if (req.user.role !== 'admin') return res.status(403).json({ error: 'Sirf Admin ke liye hai' });
   next();
 }
-function publicUser(u) { return { id: u.id, name: u.name, email: u.email, role: u.role, status: u.status, fee: feeFor(u), rosterName: rosterMatch(u.name) }; }
+function publicUser(u) { return { id: u.id, name: u.name, email: u.email, role: u.role, status: u.status, fee: feeFor(u), customFee: typeof u.customFee === 'number' ? u.customFee : null, rosterName: rosterMatch(u.name) }; }
 
 // Register / Login
 app.post('/api/register', async (req, res) => {
@@ -277,6 +279,22 @@ app.get('/api/admin/users', auth, currentUser, needAdmin, async (req, res) => {
   const users = await store.all('users');
   res.json(users.map(publicUser));
 });
+// Admin kisi bhi user ka custom order fee set / clear kar sakta hai.
+// fee = number (0 ya zyada) -> wahi fee lagega. fee = null/'' -> default rule (roster ₹1, baaki ₹5).
+app.post('/api/admin/users/:id/setfee', auth, currentUser, needAdmin, async (req, res) => {
+  const users = await store.all('users');
+  const target = users.find(u => u.id === req.params.id);
+  if (!target) return res.status(404).json({ error: 'User nahi mila' });
+  const raw = req.body ? req.body.fee : undefined;
+  if (raw === null || raw === '' || raw === undefined) {
+    await store.update('users', target.id, { customFee: null });
+    return res.json({ ok: true, fee: feeFor({ ...target, customFee: null }) });
+  }
+  const n = Number(raw);
+  if (isNaN(n) || n < 0 || n > 1000) return res.status(400).json({ error: 'Fee 0 se 1000 ke beech ka number rakho' });
+  await store.update('users', target.id, { customFee: n });
+  res.json({ ok: true, fee: n });
+});
 app.post('/api/admin/users/:id/:action', auth, currentUser, needAdmin, async (req, res) => {
   const map = { approve: 'approved', reject: 'rejected', block: 'blocked', unblock: 'approved' };
   const st = map[req.params.action];
@@ -285,7 +303,14 @@ app.post('/api/admin/users/:id/:action', auth, currentUser, needAdmin, async (re
   const target = users.find(u => u.id === req.params.id);
   if (!target) return res.status(404).json({ error: 'User nahi mila' });
   if (target.role === 'admin' && st !== 'approved') return res.status(400).json({ error: 'Admin ko block/reject nahi kar sakte' });
-  await store.update('users', target.id, { status: st });
+  const patch = { status: st };
+  // Approval ke time Admin fee select kar sakta hai (e.g. 1, 5, ya koi bhi amount)
+  if (req.params.action === 'approve' && req.body && req.body.fee !== undefined && req.body.fee !== '' && req.body.fee !== null) {
+    const n = Number(req.body.fee);
+    if (isNaN(n) || n < 0 || n > 1000) return res.status(400).json({ error: 'Fee 0 se 1000 ke beech ka number rakho' });
+    patch.customFee = n;
+  }
+  await store.update('users', target.id, patch);
   res.json({ ok: true });
 });
 app.get('/api/admin/orders', auth, currentUser, needAdmin, async (req, res) => {
