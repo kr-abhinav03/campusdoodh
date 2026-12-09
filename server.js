@@ -14,7 +14,7 @@ const PORT = process.env.PORT || 3000;
 const JWT_SECRET = process.env.JWT_SECRET || 'DEV-SECRET-CHANGE-ME-campusdoodh'; // DEV DEFAULT - set JWT_SECRET in production!
 const MONGODB_URI = process.env.MONGODB_URI || '';
 
-const ROSTER = ['Satyam', 'Aryan', 'Vedant', 'Ansh', 'Shubham', 'Rohit', 'Divyanshu', 'Abhay', 'Sudhanshu'];
+const ROSTER = ['Satyam', 'Aryan', 'Vedant', 'Ansh', 'Shubham', 'Rohit', 'Divyanshu', 'Abhay', 'Sudhanshu', 'Alok'];
 const ANCHOR = '2026-12-06'; // Satyam day 1
 const DEFAULT_SETTINGS = { prices: { fullCream: 35, toned: 30, banana: 10, bread: 30, dahi: 10 }, qrUrl: null, upiId: '', payeeName: 'CampusDoodh', notice: '' };
 function normalizeSettings(s) {
@@ -96,7 +96,7 @@ async function initData() {
     const client = new MongoClient(MONGODB_URI);
     await client.connect();
     const db = client.db();
-    mongo = { users: db.collection('users'), orders: db.collection('orders'), leaves: db.collection('leaves'), settings: db.collection('settings'), pushsubs: db.collection('pushsubs') };
+    mongo = { users: db.collection('users'), orders: db.collection('orders'), leaves: db.collection('leaves'), settings: db.collection('settings'), pushsubs: db.collection('pushsubs'), resets: db.collection('resets') };
     console.log('Connected to MongoDB');
   } else {
     loadJson(); saveJson();
@@ -199,6 +199,56 @@ app.post('/api/register', async (req, res) => {
   await store.insert('users', user);
   const token = jwt.sign({ id: user.id }, JWT_SECRET, { expiresIn: '7d' });
   res.json({ token, user: publicUser(user) });
+});
+// Password badalna (login ke baad, purana password chahiye)
+app.post('/api/change-password', auth, currentUser, async (req, res) => {
+  const { oldPassword, newPassword } = req.body || {};
+  if (!oldPassword || !newPassword) return res.status(400).json({ error: 'Purana aur naya dono password chahiye' });
+  if (String(newPassword).length < 6) return res.status(400).json({ error: 'Naya password kam se kam 6 character ka rakho' });
+  if (!bcrypt.compareSync(String(oldPassword), req.user.passwordHash)) return res.status(400).json({ error: 'Purana password galat hai' });
+  await store.update('users', req.user.id, { passwordHash: bcrypt.hashSync(String(newPassword), 10) });
+  res.json({ ok: true });
+});
+// Forgot Password: student request bhejta hai, Admin approve karke temporary
+// password deta hai (email OTP ka setup nahi hai, campus group me admin sabko
+// personally jaanta hai — isliye ye tareeka rakha hai).
+app.post('/api/forgot-password', async (req, res) => {
+  const em = String((req.body || {}).email || '').trim().toLowerCase();
+  if (!em) return res.status(400).json({ error: 'Email daalo' });
+  const users = await store.all('users');
+  const user = users.find(u => u.email === em);
+  if (!user) return res.status(404).json({ error: 'Is email se koi account nahi hai — pehle Register karo' });
+  const existing = await store.all('resets');
+  if (existing.some(r => r.userId === user.id && r.status === 'pending')) return res.json({ ok: true, already: true });
+  await store.insert('resets', { id: crypto.randomUUID(), userId: user.id, name: user.name, email: user.email, status: 'pending', createdAt: new Date().toISOString() });
+  res.json({ ok: true });
+});
+app.get('/api/admin/resets', auth, currentUser, needAdmin, async (req, res) => {
+  const all = await store.all('resets');
+  res.json(all.filter(r => r.status === 'pending').sort((a, b) => a.createdAt.localeCompare(b.createdAt)));
+});
+app.post('/api/admin/resets/:id/approve', auth, currentUser, needAdmin, async (req, res) => {
+  const all = await store.all('resets');
+  const r = all.find(x => x.id === req.params.id && x.status === 'pending');
+  if (!r) return res.status(404).json({ error: 'Request nahi mili' });
+  const temp = 'CD@' + crypto.randomInt(100000, 999999);
+  await store.update('users', r.userId, { passwordHash: bcrypt.hashSync(temp, 10) });
+  await store.update('resets', r.id, { status: 'done' });
+  res.json({ ok: true, tempPassword: temp, name: r.name });
+});
+app.post('/api/admin/resets/:id/reject', auth, currentUser, needAdmin, async (req, res) => {
+  await store.remove('resets', req.params.id);
+  res.json({ ok: true });
+});
+// Backup admin banana / hatana (admin khud apna role nahi badal sakta)
+app.post('/api/admin/users/:id/role', auth, currentUser, needAdmin, async (req, res) => {
+  const users = await store.all('users');
+  const target = users.find(u => u.id === req.params.id);
+  if (!target) return res.status(404).json({ error: 'User nahi mila' });
+  if (target.id === req.user.id) return res.status(400).json({ error: 'Apna khud ka role nahi badal sakte' });
+  const role = req.body && req.body.role === 'admin' ? 'admin' : 'user';
+  await store.update('users', target.id, { role });
+  res.json({ ok: true, role });
 });
 app.post('/api/login', async (req, res) => {
   const { email, password } = req.body || {};

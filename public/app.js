@@ -111,8 +111,29 @@ function renderAuth(mode = 'login') {
       <input id="aemail" type="email" placeholder="College Email (@glbajajgroup.org)">
       <input id="apass" type="password" placeholder="Password">
       <button class="btn" onclick="doAuth('${mode}')">${mode === 'register' ? 'Register Karo' : 'Login Karo'}</button>
+      ${mode === 'login' ? '<p style="text-align:center;margin-top:12px"><a href="#" onclick="renderForgot();return false">🔑 Password bhool gaye?</a></p>' : ''}
       ${mode === 'register' ? '<p class="muted" style="margin-top:10px">Note: Sabse pehla account Admin (owner) banega. Baaki accounts Admin approval ke baad chalenge.</p>' : ''}
     </div></div>`;
+}
+function renderForgot() {
+  $('#topbar').classList.add('hidden');
+  app.innerHTML = `<div class="authwrap">
+    <div class="logo">🔑</div>
+    <h2 style="text-align:center">Password Bhool Gaye?</h2>
+    <p class="muted" style="text-align:center;margin-bottom:16px">Apni college email daalo — Admin ko reset request chali jayegi. Admin tumhe ek temporary password dega, usse login karke My Orders page se apna naya password set kar lena.</p>
+    <div class="card">
+      <div id="aerr"></div>
+      <input id="femail" type="email" placeholder="College Email (@glbajajgroup.org)">
+      <button class="btn" onclick="doForgot()">Reset Request Bhejo</button>
+      <p style="text-align:center;margin-top:12px"><a href="#" onclick="renderAuth('login');return false">← Login par wapas</a></p>
+    </div></div>`;
+}
+async function doForgot() {
+  const email = $('#femail').value.trim();
+  try {
+    const r = await api('/api/forgot-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) });
+    $('#aerr').innerHTML = `<div class="success">${r.already ? 'Tumhari request pehle se Admin ke paas hai — thoda wait karo, Admin temporary password dega.' : '✅ Request Admin ke paas chali gayi hai! Admin tumhe temporary password dega — usse login karke turant apna password badal lena.'}</div>`;
+  } catch (e) { $('#aerr').innerHTML = `<div class="error">${esc(e.message)}</div>`; }
 }
 async function doAuth(mode) {
   const email = $('#aemail').value.trim(), password = $('#apass').value;
@@ -283,11 +304,21 @@ async function renderHistory() {
       <b>${esc(o.date)}</b> — ₹${o.total} <span class="badge green">Fee ₹${o.fee}</span> ${o.paid ? '<span class="badge green">💰 Paid</span>' : '<span class="badge">⏳ Payment Baki</span>'}<br>
       <small class="muted">${o.items.fullCream ? `Full Cream x${o.items.fullCream} • ` : ''}${o.items.toned ? `Toned x${o.items.toned} • ` : ''}${o.items.banana ? `Kela ${o.items.banana} aadha kg (kul ${o.items.banana * 0.5} kg) • ` : ''}${o.items.bread ? `Bread x${o.items.bread} • ` : ''}${o.items.dahi ? `Dahi x${o.items.dahi} packet` : ''}</small><br>
       <a href="${o.screenshot}" target="_blank">Screenshot dekho</a></div>`).join('') : '<p class="muted">Abhi tak koi order nahi hai.</p>'}
-    </div>`;
+    </div>
+    <div class="card"><h3>🔑 Password Badlo</h3>
+      <label class="muted">Purana Password</label><input type="password" id="cp-old" autocomplete="current-password">
+      <label class="muted">Naya Password (kam se kam 6 character)</label><input type="password" id="cp-new" autocomplete="new-password">
+      <button class="btn" onclick="changePassword()">Password Change Karo</button>
+      <div id="cperr"></div></div>`;
+}
+async function changePassword() {
+  const oldPassword = $('#cp-old').value, newPassword = $('#cp-new').value;
+  try { await api('/api/change-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ oldPassword, newPassword }) }); toast('Password badal gaya ✓ Ab se naya password chalega'); renderHistory(); }
+  catch (e) { $('#cperr').innerHTML = `<div class="error">${esc(e.message)}</div>`; }
 }
 async function renderAdmin() {
   app.innerHTML = tabsHtml() + '<div class="card"><div class="skeleton"></div></div>';
-  const [totals, users, orders, khata] = await Promise.all([api('/api/admin/totals'), api('/api/admin/users'), api('/api/admin/orders'), api('/api/admin/khata')]);
+  const [totals, users, orders, khata, resets] = await Promise.all([api('/api/admin/totals'), api('/api/admin/users'), api('/api/admin/orders'), api('/api/admin/khata'), api('/api/admin/resets')]);
   const pending = users.filter(u => u.status === 'pending'), others = users.filter(u => u.status !== 'pending');
   app.innerHTML = tabsHtml() + `
     <div class="card"><h2>⚙️ Admin — Aaj ka Hisaab (${esc(totals.date)})</h2>
@@ -307,7 +338,11 @@ async function renderAdmin() {
       <div class="uact"><label class="muted">Fee ₹</label><input type="number" class="feeinput" id="fee-${u.id}" min="0" max="1000" placeholder="${u.fee}"><span><button class="btn secondary" onclick="userAct('${u.id}','approve')">Approve</button> <button class="btn danger" onclick="userAct('${u.id}','reject')">Reject</button></span></div></div>`).join('') : '<p class="muted">Koi pending nahi hai.</p>'}
       <h3 style="margin-top:16px">Sab Users</h3>
       ${others.map(u => `<div class="userrow"><div class="uinfo2"><b>${esc(u.name)}</b> ${u.role === 'admin' ? '<span class="badge green">ADMIN</span>' : ''}<br><small class="muted">${esc(u.email)}</small><br><span class="badge ${u.status === 'approved' ? 'green' : 'red'}">${esc(u.status)}</span> <small class="muted">Fee ₹${u.fee}${u.customFee !== null && u.customFee !== undefined ? ' (custom set)' : ' (default rule)'}</small></div>
-      ${u.role !== 'admin' ? `<div class="uact"><label class="muted">Fee ₹</label><input type="number" class="feeinput" id="fee-${u.id}" min="0" max="1000" placeholder="${u.fee}"><span><button class="btn secondary" onclick="setFee('${u.id}')">Fee Set Karo</button> <button class="btn secondary" onclick="clearFee('${u.id}')">Auto</button> ${u.status === 'blocked' ? `<button class="btn secondary" onclick="userAct('${u.id}','unblock')">Unblock</button>` : `<button class="btn danger" onclick="userAct('${u.id}','block')">Block</button>`}</span></div>` : ''}</div>`).join('')}</div>
+      ${u.role !== 'admin' ? `<div class="uact"><label class="muted">Fee ₹</label><input type="number" class="feeinput" id="fee-${u.id}" min="0" max="1000" placeholder="${u.fee}"><span><button class="btn secondary" onclick="setFee('${u.id}')">Fee Set Karo</button> <button class="btn secondary" onclick="clearFee('${u.id}')">Auto</button> ${u.status === 'blocked' ? `<button class="btn secondary" onclick="userAct('${u.id}','unblock')">Unblock</button>` : `<button class="btn danger" onclick="userAct('${u.id}','block')">Block</button>`} <button class="btn secondary" onclick="setRole('${u.id}','admin','${esc(u.name)}')">👑 Admin Banao</button></span></div>` : (u.id !== me.id ? `<div class="uact"><span><button class="btn danger" onclick="setRole('${u.id}','user','${esc(u.name)}')">Admin Hatao</button></span></div>` : '')}</div>`).join('')}</div>
+    <div class="card"><h3>🔑 Password Reset Requests (${resets.length})</h3>
+      ${window._lastReset ? `<div class="tempbox">✅ <b>${esc(window._lastReset.name)}</b> ka temporary password: <b style="font-size:17px">${esc(window._lastReset.temp)}</b><br><small>Ye password us bande ko bata do (WhatsApp par bhej sakte ho). Wo isse login karke My Orders page se apna password badal lega. Ye box dobara nahi dikhega — password abhi note kar lo.</small></div>` : ''}
+      ${resets.length ? resets.map(r => `<div class="userrow"><div class="uinfo2"><b>${esc(r.name)}</b><br><small class="muted">${esc(r.email)} • ${esc(r.createdAt.slice(0, 10))}</small></div>
+      <div class="uact"><span><button class="btn" onclick="resetAct('${r.id}','approve')">Reset Karo</button> <button class="btn danger" onclick="resetAct('${r.id}','reject')">Reject</button></span></div></div>`).join('') : '<p class="muted">Koi reset request nahi hai.</p>'}</div>
     <div class="card"><h3>🧾 Aaj ke Orders</h3>
       ${orders.length ? orders.map(o => `<div style="border-bottom:1px solid var(--border);padding:8px 0"><b>${esc(o.studentName)}</b> <small class="muted">${esc(o.studentEmail)}</small> ${o.paid ? '<span class="badge green">💰 Paid</span>' : '<span class="badge">⏳ Payment Baki</span>'}<br><small>${itemsShort(o)}</small> — <b>₹${o.total}</b> (fee ₹${o.fee}) • <a href="${o.screenshot}" target="_blank">Screenshot</a> • <button class="btn ${o.paid ? 'secondary' : ''} small" onclick="togglePaid('${o.id}', ${!o.paid})">${o.paid ? '↩ Unpaid Karo' : '✓ Paid Mark Karo'}</button></div>`).join('') : '<p class="muted">Aaj abhi koi order nahi aaya.</p>'}</div>
     <div class="card"><h3>📒 Khata — Payment Tracking</h3>
@@ -397,6 +432,19 @@ async function saveNotice() {
 }
 async function clearNotice() {
   try { settings = await api('/api/admin/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notice: '' }) }); toast('Notice hat gaya'); renderAdmin(); }
+  catch (e) { toast(e.message); }
+}
+async function resetAct(id, act) {
+  try {
+    const r = await api(`/api/admin/resets/${id}/${act}`, { method: 'POST' });
+    if (act === 'approve' && r.tempPassword) { window._lastReset = { name: r.name, temp: r.tempPassword }; toast('Password reset ho gaya — temporary password note kar lo'); }
+    else toast('Request reject ho gayi');
+    renderAdmin();
+  } catch (e) { toast(e.message); }
+}
+async function setRole(id, role, name) {
+  if (!confirm(role === 'admin' ? `${name} ko Admin banana hai? Wo poora admin panel use kar payega.` : `${name} ka Admin hatana hai?`)) return;
+  try { await api(`/api/admin/users/${id}/role`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role }) }); toast(role === 'admin' ? '👑 Admin bana diya' : 'Admin hata diya'); renderAdmin(); }
   catch (e) { toast(e.message); }
 }
 async function copyReport() {

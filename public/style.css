@@ -137,3 +137,5 @@ a.btn{text-decoration:none;text-align:center}
 .noticebar span{flex:1}
 textarea{width:100%;padding:11px 12px;border:1.5px solid var(--border,#d8e2dc);border-radius:12px;font:inherit;font-size:14px;background:#fff;resize:vertical;margin:8px 0}
 @media (prefers-reduced-motion: reduce){.noticebar{animation:none}}
+.success{background:#e7f6ec;border:1.5px solid #34a853;color:#14532d;padding:11px 13px;border-radius:12px;font-size:14px;font-weight:600;margin-bottom:12px;line-height:1.5}
+.tempbox{background:#FEF3C7;border:1.5px dashed #F59E0B;color:#92400E;padding:12px 14px;border-radius:12px;font-size:14.5px;margin-bottom:12px;line-height:1.6}
