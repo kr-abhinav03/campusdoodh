@@ -5,11 +5,11 @@ let token = localStorage.getItem('cd-token') || '';
 let me = null, settings = null, duty = null, tab = 'order';
 let qty = { fullCream: 0, toned: 0, banana: 0, bread: 0, dahi: 0 };
 const PRODUCTS = [
-  { key: 'fullCream', name: 'Full Cream Milk', unit: '500 ml', icon: '🥛', img: '/img/fullcream.jpg', cat: 'Milk' },
-  { key: 'toned', name: 'Toned Milk', unit: '500 ml', icon: '🥛', img: '/img/toned.jpg', cat: 'Milk' },
-  { key: 'banana', name: 'Kela (Banana)', unit: 'Aadha Kg (500g)', icon: '🍌', img: '/img/banana.jpg', cat: 'Fruits' },
+  { key: 'fullCream', name: 'Amul Full Cream Milk', unit: '500 ml', icon: '🥛', img: '/img/fullcream.jpg', cat: 'Milk' },
+  { key: 'toned', name: 'Amul Toned Milk', unit: '500 ml', icon: '🥛', img: '/img/toned.jpg', cat: 'Milk' },
+  { key: 'banana', name: 'Banana', unit: '500gm', icon: '🍌', img: '/img/banana.jpg', cat: 'Fruits' },
   { key: 'bread', name: 'Bread', unit: 'Packet', icon: '🍞', img: '/img/bread.jpg', cat: 'Bakery' },
-  { key: 'dahi', name: 'Dahi (Curd)', unit: 'Packet', icon: '🥣', img: '/img/dahi.jpg', cat: 'Dairy' }
+  { key: 'dahi', name: 'Curd', unit: 'Packet', icon: '🥣', img: '/img/dahi.jpg', cat: 'Dairy' }
 ];
 const CATS = ['All', 'Milk', 'Fruits', 'Bakery', 'Dairy'];
 let searchQ = '', activeCat = 'All';
