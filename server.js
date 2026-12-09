@@ -359,6 +359,24 @@ app.get('/api/admin/totals', auth, currentUser, needAdmin, async (req, res) => {
   const bananaUnits = sum('banana');
   res.json({ date, fullCream: sum('fullCream'), toned: sum('toned'), bananaUnits, bananaKg: bananaUnits * 0.5, bread: sum('bread'), dahi: sum('dahi'), orderCount: todays.length, totalValue: todays.reduce((s, o) => s + o.total, 0), duty: await dutyFor(date) });
 });
+// Duty member ke liye: aaj ka collection total (My Orders section me dikhta hai)
+// Sirf wahi member dekh sakta hai jiski aaj duty allot hui hai (leave-adjusted).
+app.get('/api/duty/collection', auth, currentUser, needApproved, async (req, res) => {
+  const date = istDateStr();
+  const duty = await dutyFor(date);
+  const mine = rosterMatch(req.user.name);
+  const isDuty = !!(duty.allotted && mine && mine === duty.allotted);
+  if (!isDuty) return res.json({ isDuty: false, allotted: duty.allotted, date });
+  const all = await store.all('orders');
+  const todays = all.filter(o => o.date === date).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const sum = k => todays.reduce((s, o) => s + (o.items[k] || 0), 0);
+  const bananaUnits = sum('banana');
+  res.json({
+    isDuty: true, date, duty,
+    totals: { fullCream: sum('fullCream'), toned: sum('toned'), bananaUnits, bananaKg: bananaUnits * 0.5, bread: sum('bread'), dahi: sum('dahi'), orderCount: todays.length, totalValue: todays.reduce((s, o) => s + o.total, 0) },
+    orders: todays.map(o => ({ studentName: o.studentName, items: o.items, total: o.total, paid: !!o.paid }))
+  });
+});
 app.put('/api/admin/settings', auth, currentUser, needAdmin, async (req, res) => {
   const s = await store.getSettings();
   const p = req.body.prices || {};

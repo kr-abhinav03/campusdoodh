@@ -128,3 +128,6 @@ a.btn{text-decoration:none;text-align:center}
 .installacts{display:flex;gap:6px;flex-shrink:0}
 @keyframes slideDown{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion: reduce){.installbar{animation:none}}
+
+/* ===== Duty Collection Card (My Orders) ===== */
+.dutycollect{border:2px solid var(--lime,#CDEB78);background:linear-gradient(180deg,#fdfef7,#fff)}

@@ -230,8 +230,21 @@ async function addLeave() {
 async function cancelLeave(id) { try { await api('/api/leaves/' + id, { method: 'DELETE' }); duty = await api('/api/duty'); toast('Leave cancel ho gayi'); renderLeave(); } catch (e) { toast(e.message); } }
 async function renderHistory() {
   app.innerHTML = tabsHtml() + '<div class="card"><div class="skeleton short"></div></div>';
-  const orders = await api('/api/my-orders');
-  app.innerHTML = tabsHtml() + `<div class="card"><h2>📦 My Orders</h2>
+  const [orders, col] = await Promise.all([api('/api/my-orders'), api('/api/duty/collection').catch(() => null)]);
+  const dutyCard = col && col.isDuty ? `<div class="card dutycollect"><h2>🧺 Aaj Tumhari Duty Hai — Itna Laana Hai</h2>
+    <p class="muted">Aaj ke saare orders ka total — dukaan se bas itna hi laana hai:</p><br>
+    <div class="kpis">
+      <div class="kpi"><div class="n">${col.totals.fullCream}</div>Full Cream (500ml)</div>
+      <div class="kpi"><div class="n">${col.totals.toned}</div>Toned (500ml)</div>
+      <div class="kpi"><div class="n">${col.totals.bananaUnits}</div>Kela aadha kg (kul ${col.totals.bananaKg} kg)</div>
+      <div class="kpi"><div class="n">${col.totals.bread}</div>Bread Packet</div>
+      <div class="kpi"><div class="n">${col.totals.dahi}</div>Dahi Packet</div>
+      <div class="kpi"><div class="n">${col.totals.orderCount}</div>Total Orders</div>
+      <div class="kpi"><div class="n">₹${col.totals.totalValue}</div>Total Amount</div>
+    </div>
+    ${col.orders.length ? `<h4 style="margin:14px 0 4px">Kis ko kya dena hai</h4>` + col.orders.map(o => `<div style="border-bottom:1px solid var(--border);padding:7px 0"><b>${esc(o.studentName)}</b> — <small>${itemsShort(o)}</small> — <b>₹${o.total}</b> ${o.paid ? '<span class="badge green">💰 Paid</span>' : '<span class="badge">⏳ Baki</span>'}</div>`).join('') : '<p class="muted">Abhi tak aaj koi order nahi aaya hai.</p>'}
+    </div>` : '';
+  app.innerHTML = tabsHtml() + dutyCard + `<div class="card"><h2>📦 My Orders</h2>
     ${orders.length ? orders.map(o => `<div style="border-bottom:1px solid var(--border);padding:10px 0">
       <b>${esc(o.date)}</b> — ₹${o.total} <span class="badge green">Fee ₹${o.fee}</span> ${o.paid ? '<span class="badge green">💰 Paid</span>' : '<span class="badge">⏳ Payment Baki</span>'}<br>
       <small class="muted">${o.items.fullCream ? `Full Cream x${o.items.fullCream} • ` : ''}${o.items.toned ? `Toned x${o.items.toned} • ` : ''}${o.items.banana ? `Kela ${o.items.banana} aadha kg (kul ${o.items.banana * 0.5} kg) • ` : ''}${o.items.bread ? `Bread x${o.items.bread} • ` : ''}${o.items.dahi ? `Dahi x${o.items.dahi} packet` : ''}</small><br>
