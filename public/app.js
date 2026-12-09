@@ -5,12 +5,14 @@ let token = localStorage.getItem('cd-token') || '';
 let me = null, settings = null, duty = null, tab = 'order';
 let qty = { fullCream: 0, toned: 0, banana: 0, bread: 0, dahi: 0 };
 const PRODUCTS = [
-  { key: 'fullCream', name: 'Full Cream Milk', unit: '500 ml', icon: '🥛' },
-  { key: 'toned', name: 'Toned Milk', unit: '500 ml', icon: '🥛' },
-  { key: 'banana', name: 'Kela (Banana)', unit: 'Aadha Kg (500g)', icon: '🍌' },
-  { key: 'bread', name: 'Bread', unit: 'Packet', icon: '🍞' },
-  { key: 'dahi', name: 'Dahi (Curd)', unit: 'Packet', icon: '🥣' }
+  { key: 'fullCream', name: 'Full Cream Milk', unit: '500 ml', icon: '🥛', img: '/img/fullcream.jpg', cat: 'Milk' },
+  { key: 'toned', name: 'Toned Milk', unit: '500 ml', icon: '🥛', img: '/img/toned.jpg', cat: 'Milk' },
+  { key: 'banana', name: 'Kela (Banana)', unit: 'Aadha Kg (500g)', icon: '🍌', img: '/img/banana.jpg', cat: 'Fruits' },
+  { key: 'bread', name: 'Bread', unit: 'Packet', icon: '🍞', img: '/img/bread.jpg', cat: 'Bakery' },
+  { key: 'dahi', name: 'Dahi (Curd)', unit: 'Packet', icon: '🥣', img: '/img/dahi.jpg', cat: 'Dairy' }
 ];
+const CATS = ['All', 'Milk', 'Fruits', 'Bakery', 'Dairy'];
+let searchQ = '', activeCat = 'All';
 function upiParams(total) {
   return `pa=${encodeURIComponent(settings.upiId)}&pn=${encodeURIComponent(settings.payeeName || 'CampusDoodh')}&am=${total}&cu=INR&tn=CampusDoodhOrder`;
 }
@@ -130,19 +132,45 @@ function totals() {
   const sub = PRODUCTS.reduce((s, p) => s + qty[p.key] * settings.prices[p.key], 0);
   return { sub, fee: me.fee, total: sub + (sub > 0 ? me.fee : 0) };
 }
-function renderOrder() {
+// ---------- Blinkit-style shop UI ----------
+function dutyStrip() {
+  if (!duty) return '';
+  return `<div class="dutystrip"><span>🥛 Aaj doodh layenge: <b>${esc(duty.allotted || '—')}</b>${duty.scheduledOnLeave ? ` <span class="badge">On Leave: ${esc(duty.scheduled)}</span>` : ''}</span><span class="muted">${esc(duty.date)}</span></div>`;
+}
+function visibleProducts() {
+  return PRODUCTS.filter(p => (activeCat === 'All' || p.cat === activeCat) && p.name.toLowerCase().includes(searchQ.toLowerCase()));
+}
+function addBtnHtml(p) {
+  const n = qty[p.key];
+  if (!n) return `<button class="addbtn" onclick="chQty('${p.key}',1)">ADD</button>`;
+  return `<div class="addstep"><button onclick="chQty('${p.key}',-1)" aria-label="kam karo">−</button><span>${n}</span><button onclick="chQty('${p.key}',1)" aria-label="badhao">+</button></div>`;
+}
+function gridHtml() {
+  const list = visibleProducts();
+  if (!list.length) return '<div class="card" style="text-align:center"><p class="muted">Kuch nahi mila — search ya category badal kar dekho.</p></div>';
+  return `<div class="pgrid">${list.map(p => `<div class="pcard">
+    <div class="pimgwrap"><img src="${p.img}" alt="${esc(p.name)}" loading="lazy" onerror="this.outerHTML='<div class=pimgfallback>${p.icon}</div>'"></div>
+    <div class="pname">${p.name}</div>
+    <div class="punit">${p.unit}</div>
+    <div class="prow"><span class="pprice">₹${settings.prices[p.key]}</span>${addBtnHtml(p)}</div>
+  </div>`).join('')}</div>`;
+}
+function totalsHtml() {
   const t = totals();
-  app.innerHTML = tabsHtml() + dutyHero() + `<div class="deadline">⏰ Today's order closes at <b>4:00 PM</b> — Add what you need for this evening.</div><div id="oerr"></div><div class="card"><h2>🛒 Aaj ka Order</h2>
-    <p class="muted">Ek din me max 2 milk units — dono doodh milakar kul 1 litre tak.</p><br>
-    ${PRODUCTS.map(p => `<div class="product"><div class="picon">${p.icon}</div><div class="pinfo"><b>${p.name}</b><br><small class="muted">₹${settings.prices[p.key]} / ${p.unit}</small></div>
-      <div class="stepper"><button onclick="chQty('${p.key}',-1)" aria-label="kam karo">−</button><span class="qty" id="q-${p.key}">${qty[p.key]}</span><button onclick="chQty('${p.key}',1)" aria-label="badhao">+</button></div></div><hr style="border:none;border-top:1px solid var(--border);margin:10px 0">`).join('')}
-    <div class="totalrow"><span>Subtotal</span><span>₹${t.sub}</span></div>
+  return `<div class="totalrow"><span>Subtotal</span><span>₹${t.sub}</span></div>
     <div class="totalrow"><span>Order Fee <small class="muted">(ek order par ek baar)</small></span><span>₹${t.sub > 0 ? t.fee : 0}</span></div>
     <div class="totalrow grand"><span>Total</span><span>₹${t.total}</span></div>
-    ${qty.banana ? `<p class="muted">Kela: ${qty.banana} aadha kg (kul ${qty.banana * 0.5} kg)</p>` : ''}
-    </div>
-    ${t.total > 0 ? `<div class="cartbar"><span>Total <b>₹${t.total}</b></span><button class="btn small" onclick="document.getElementById('paycard').scrollIntoView({behavior:'smooth'})">Payment Par Jao ↓</button></div>` : ''}
-    <div class="card" id="paycard"><h3>💳 Payment</h3>
+    ${qty.banana ? `<p class="muted">Kela: ${qty.banana} aadha kg (kul ${qty.banana * 0.5} kg)</p>` : ''}`;
+}
+function cartBarHtml() {
+  const t = totals();
+  const count = PRODUCTS.reduce((s, p) => s + qty[p.key], 0);
+  if (!count) return '';
+  return `<div class="cartbar"><span><b>${count} item${count > 1 ? 's' : ''}</b> • ₹${t.total}</span><button onclick="document.getElementById('paycard').scrollIntoView({behavior:'smooth'})">Payment Par Jao →</button></div>`;
+}
+function payHtml() {
+  const t = totals();
+  return `<h3>💳 Payment</h3>
     <p class="muted" style="margin-bottom:10px">Payment screenshot reference ke liye liya jata hai — ye automatic bank verification nahi hai.</p>
     ${settings.qrUrl ? `<img class="qrimg" src="${settings.qrUrl}" alt="UPI QR"><p class="muted" style="text-align:center">UPI QR scan karke ₹${t.total} pay karo</p>` : '<p class="muted">Admin ne abhi UPI QR nahi lagaya hai.</p>'}
     ${upiLink(t.total) ? `<div class="upibox"><a class="btn" href="${upiLink(t.total)}">📱 UPI App se Pay Karo — ₹${t.total}<br><small>(GPay / PhonePe / Paytm)</small></a>
@@ -150,12 +178,34 @@ function renderOrder() {
       <p class="muted" style="text-align:center">Apne app wala button dabao — wahi app ₹${t.total} ke saath khulega. Woh app na ho toh UPI chooser khul jayega. Pay karke screenshot yahi upload karo.</p></div>` : ''}
     <label class="muted">Payment Screenshot (mandatory)</label>
     <input type="file" id="shot" accept="image/*">
-    <button class="btn" onclick="placeOrder()">✅ Order Place Karo</button></div>`;
+    <button class="btn" onclick="placeOrder()">✅ Order Place Karo</button>`;
+}
+function updateShopUI() {
+  const g = document.getElementById('pgrid'); if (g) g.innerHTML = gridHtml();
+  const tb = document.getElementById('totalsBox'); if (tb) tb.innerHTML = totalsHtml();
+  const cb = document.getElementById('cartBarWrap'); if (cb) cb.innerHTML = cartBarHtml();
+  const pc = document.getElementById('paycard'); if (pc) pc.innerHTML = payHtml();
+}
+function onSearch(v) { searchQ = v; const g = document.getElementById('pgrid'); if (g) g.innerHTML = gridHtml(); }
+function setCat(c) { activeCat = c; document.querySelectorAll('.chip').forEach(el => el.classList.toggle('active', el.dataset.cat === c)); const g = document.getElementById('pgrid'); if (g) g.innerHTML = gridHtml(); }
+function renderOrder() {
+  app.innerHTML = tabsHtml() + dutyStrip() + `
+    <div class="strip-yellow"><span>⚡ Shaam ko delivery — GL Bajaj Campus</span><span>Order closes 4:00 PM</span></div>
+    <div class="searchwrap"><span class="sicon">🔍</span><input id="search" type="text" placeholder="Search karo — doodh, kela, bread..." value="${esc(searchQ)}" oninput="onSearch(this.value)"></div>
+    <div class="chips">${CATS.map(c => `<button class="chip ${activeCat === c ? 'active' : ''}" data-cat="${c}" onclick="setCat('${c}')">${c}</button>`).join('')}</div>
+    <p class="muted" style="margin:2px 2px 10px">Ek din me max 2 milk units — dono doodh milakar kul 1 litre tak.</p>
+    <div id="pgrid">${gridHtml()}</div>
+    <div id="oerr"></div>
+    <div class="card"><h3>🧾 Bill Summary</h3><div id="totalsBox">${totalsHtml()}</div></div>
+    <div id="cartBarWrap">${cartBarHtml()}</div>
+    <div class="card" id="paycard">${payHtml()}</div>`;
 }
 function chQty(k, d) {
-  qty[k] = Math.max(0, Math.min(99, qty[k] + d));
-  if ((qty.fullCream + qty.toned) > 2) { qty[k] -= d; toast('Max 2 milk units (1 litre) per day!'); return; }
-  renderOrder();
+  const next = Math.max(0, Math.min(99, qty[k] + d));
+  const milk = (k === 'fullCream' ? next : qty.fullCream) + (k === 'toned' ? next : qty.toned);
+  if (milk > 2) { toast('Max 2 milk units (1 litre) per day!'); return; }
+  qty[k] = next;
+  updateShopUI();
 }
 async function placeOrder() {
   const f = $('#shot').files[0];
