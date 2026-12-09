@@ -263,10 +263,22 @@ async function saveUpi() {
   const upiId = $('#upiId').value.trim(), payeeName = $('#payeeName').value.trim();
   try { settings = await api('/api/admin/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ upiId, payeeName }) }); toast('UPI settings save ho gayi'); renderAdmin(); } catch (e) { toast(e.message); }
 }
+// QR photo ko upload se pehle chhota karo (max 600px, JPEG) taaki database me
+// save hone wali copy halki rahe aur page fast load ho.
+function resizedBlob(file, max = 600, q = 0.85) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file); const img = new Image();
+    img.onload = () => { const sc = Math.min(1, max / Math.max(img.width, img.height)); const c = document.createElement('canvas'); c.width = Math.round(img.width * sc); c.height = Math.round(img.height * sc); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); c.toBlob(b => b ? resolve(b) : reject(new Error('Image process nahi hui')), 'image/jpeg', q); };
+    img.onerror = reject; img.src = url;
+  });
+}
 async function uploadQr() {
   const f = $('#qrfile').files[0]; if (!f) return toast('QR image select karo');
-  const fd = new FormData(); fd.append('qr', f);
-  try { settings = await api('/api/admin/qr', { method: 'POST', body: fd }); toast('QR upload ho gaya'); renderAdmin(); } catch (e) { toast(e.message); }
+  try {
+    const blob = await resizedBlob(f).catch(() => f);
+    const fd = new FormData(); fd.append('qr', blob, 'qr.jpg');
+    settings = await api('/api/admin/qr', { method: 'POST', body: fd }); toast('QR upload ho gaya — ab ye permanent save hai'); renderAdmin();
+  } catch (e) { toast(e.message); }
 }
 async function copyReport() {
   try { const r = await api('/api/report'); await navigator.clipboard.writeText(r.text); toast('WhatsApp report copy ho gaya 📋'); }

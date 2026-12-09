@@ -20,11 +20,16 @@ function normalizeSettings(s) {
   s = s || {};
   return {
     prices: { ...DEFAULT_SETTINGS.prices, ...(s.prices || {}) },
-    qrUrl: s.qrUrl || null,
+    // QR image database me base64 (qrData) ki tarah save hoti hai taaki Render ke
+    // restart/redeploy par file delete hone se QR gayab na ho. Purani file-wali
+    // qrUrl bhi fallback ke roop me chalti rahegi.
+    qrUrl: s.qrData || s.qrUrl || null,
+    qrData: s.qrData || null,
     upiId: String(s.upiId || '').trim(),
     payeeName: String(s.payeeName || '').trim() || 'CampusDoodh'
   };
 }
+function publicSettings(s) { const { qrData, ...rest } = s; return rest; }
 
 // ---------- Date helpers (Asia/Kolkata) ----------
 function istNow() {
@@ -151,6 +156,8 @@ const upload = multer({ storage: multer.diskStorage({
   destination: path.join(__dirname, 'uploads'),
   filename: (req, file, cb) => cb(null, Date.now() + '-' + crypto.randomBytes(6).toString('hex') + path.extname(file.originalname).toLowerCase())
 }), fileFilter: imgFilter, limits: { fileSize: 5 * 1024 * 1024 } });
+// QR ke liye memory storage — file disk par nahi, database me base64 banke save hogi
+const uploadMem = multer({ storage: multer.memoryStorage(), fileFilter: imgFilter, limits: { fileSize: 5 * 1024 * 1024 } });
 
 function auth(req, res, next) {
   const h = req.headers.authorization || '';
@@ -203,7 +210,7 @@ app.post('/api/login', async (req, res) => {
 app.get('/api/me', auth, currentUser, (req, res) => res.json({ user: publicUser(req.user) }));
 
 // Settings (public read: prices + QR)
-app.get('/api/settings', async (req, res) => res.json(await store.getSettings()));
+app.get('/api/settings', async (req, res) => res.json(publicSettings(await store.getSettings())));
 
 // Duty
 app.get('/api/duty', async (req, res) => {
@@ -337,14 +344,17 @@ app.put('/api/admin/settings', auth, currentUser, needAdmin, async (req, res) =>
   }
   if (req.body.payeeName !== undefined) s.payeeName = String(req.body.payeeName || '').trim().slice(0, 50) || 'CampusDoodh';
   await store.saveSettings(s);
-  res.json(await store.getSettings());
+  res.json(publicSettings(await store.getSettings()));
 });
-app.post('/api/admin/qr', auth, currentUser, needAdmin, upload.single('qr'), async (req, res) => {
+app.post('/api/admin/qr', auth, currentUser, needAdmin, uploadMem.single('qr'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'QR image select karo' });
   const s = await store.getSettings();
-  s.qrUrl = '/uploads/' + req.file.filename;
+  // QR ko database me data-URI ki tarah save karo — Render ki disk temporary hai,
+  // restart/redeploy par wahan ki files udd jaati hain, database wali nahi udti.
+  s.qrData = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`;
+  s.qrUrl = s.qrData;
   await store.saveSettings(s);
-  res.json(s);
+  res.json(publicSettings(await store.getSettings()));
 });
 
 // WhatsApp report
