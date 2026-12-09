@@ -122,3 +122,9 @@ a.btn{text-decoration:none;text-align:center}
 .authwrap .card{padding:24px 20px}
 .logo{text-align:center;font-size:42px;margin-bottom:6px}
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+/* ===== PWA Install Bar ===== */
+.installbar{max-width:640px;margin:12px auto 0;padding:12px 16px;background:var(--lime,#CDEB78);color:#103F32;border-radius:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13.5px;font-weight:600;box-shadow:0 4px 14px rgba(16,63,50,.15);animation:slideDown .35s ease}
+.installacts{display:flex;gap:6px;flex-shrink:0}
+@keyframes slideDown{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion: reduce){.installbar{animation:none}}

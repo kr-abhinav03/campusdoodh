@@ -1,0 +1,31 @@
+{
+  "background_color": "#F7F5EE",
+  "description": "GL Bajaj students ke liye doodh aur daily essentials ka easy ordering.",
+  "display": "standalone",
+  "icons": [
+    {
+      "purpose": "any",
+      "sizes": "192x192",
+      "src": "/icon-192.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "any",
+      "sizes": "512x512",
+      "src": "/icon-512.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "maskable",
+      "sizes": "512x512",
+      "src": "/icon-maskable-512.png",
+      "type": "image/png"
+    }
+  ],
+  "name": "CampusDoodh - Campus Milk Orders",
+  "orientation": "portrait",
+  "scope": "/",
+  "short_name": "CampusDoodh",
+  "start_url": "/",
+  "theme_color": "#103F32"
+}

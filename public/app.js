@@ -1,6 +1,24 @@
 // CampusDoodh frontend (plain JS SPA)
 const $ = s => document.querySelector(s);
 const app = $('#app');
+// ===== PWA: Service Worker + Install prompt =====
+if ('serviceWorker' in navigator) { window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {})); }
+let deferredInstallPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  if (!sessionStorage.getItem('sb-install-dismissed')) document.getElementById('installbar').classList.remove('hidden');
+});
+window.addEventListener('appinstalled', () => { document.getElementById('installbar').classList.add('hidden'); deferredInstallPrompt = null; });
+async function installApp() {
+  if (!deferredInstallPrompt) return;
+  deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice.catch(() => {});
+  deferredInstallPrompt = null;
+  document.getElementById('installbar').classList.add('hidden');
+}
+function dismissInstall() { sessionStorage.setItem('sb-install-dismissed', '1'); document.getElementById('installbar').classList.add('hidden'); }
+
 let token = localStorage.getItem('cd-token') || '';
 let me = null, settings = null, duty = null, tab = 'order';
 let qty = { fullCream: 0, toned: 0, banana: 0, bread: 0, dahi: 0 };
