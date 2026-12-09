@@ -177,7 +177,7 @@ function updateShopUI() {
 function onSearch(v) { searchQ = v; const g = document.getElementById('pgrid'); if (g) g.innerHTML = gridHtml(); }
 function setCat(c) { activeCat = c; document.querySelectorAll('.chip').forEach(el => el.classList.toggle('active', el.dataset.cat === c)); const g = document.getElementById('pgrid'); if (g) g.innerHTML = gridHtml(); }
 function renderOrder() {
-  app.innerHTML = tabsHtml() + dutyStrip() + `
+  app.innerHTML = tabsHtml() + noticeHtml() + dutyStrip() + `
     <div class="strip-yellow"><span>⚡ Shaam ko delivery — GL Bajaj Campus</span><span>Order closes 4:00 PM</span></div>
     <div class="searchwrap"><span class="sicon">🔍</span><input id="search" type="text" placeholder="Search karo — doodh, kela, bread..." value="${esc(searchQ)}" oninput="onSearch(this.value)"></div>
     <div class="chips">${CATS.map(c => `<button class="chip ${activeCat === c ? 'active' : ''}" data-cat="${c}" onclick="setCat('${c}')">${c}</button>`).join('')}</div>
@@ -210,7 +210,7 @@ async function renderLeave() {
   app.innerHTML = tabsHtml() + dutyHero() + '<div class="card"><div class="skeleton short"></div></div>';
   const [leaves, week] = await Promise.all([api('/api/leaves'), api('/api/duty/week')]);
   const mine = me.rosterName;
-  app.innerHTML = tabsHtml() + dutyHero() + `
+  app.innerHTML = tabsHtml() + noticeHtml() + dutyHero() + `
     <div class="card"><h2>🏠 Leave Daalo</h2>
     ${mine ? `<p class="muted">Tum roster member ho: <b>${esc(mine)}</b>. Ghar ja rahe ho toh date select karke leave daal do — duty automatic next bande ko chali jayegi.</p><br>
     <label class="muted">Date</label><input type="date" id="ldate" value="${todayStr()}" min="${todayStr()}">
@@ -244,7 +244,7 @@ async function renderHistory() {
     </div>
     ${col.orders.length ? `<h4 style="margin:14px 0 4px">Kis ko kya dena hai</h4>` + col.orders.map(o => `<div style="border-bottom:1px solid var(--border);padding:7px 0"><b>${esc(o.studentName)}</b> — <small>${itemsShort(o)}</small> — <b>₹${o.total}</b> ${o.paid ? '<span class="badge green">💰 Paid</span>' : '<span class="badge">⏳ Baki</span>'}</div>`).join('') : '<p class="muted">Abhi tak aaj koi order nahi aaya hai.</p>'}
     </div>` : '';
-  app.innerHTML = tabsHtml() + dutyCard + `<div class="card"><h2>📦 My Orders</h2>
+  app.innerHTML = tabsHtml() + noticeHtml() + dutyCard + `<div class="card"><h2>📦 My Orders</h2>
     ${orders.length ? orders.map(o => `<div style="border-bottom:1px solid var(--border);padding:10px 0">
       <b>${esc(o.date)}</b> — ₹${o.total} <span class="badge green">Fee ₹${o.fee}</span> ${o.paid ? '<span class="badge green">💰 Paid</span>' : '<span class="badge">⏳ Payment Baki</span>'}<br>
       <small class="muted">${o.items.fullCream ? `Full Cream x${o.items.fullCream} • ` : ''}${o.items.toned ? `Toned x${o.items.toned} • ` : ''}${o.items.banana ? `Kela ${o.items.banana} aadha kg (kul ${o.items.banana * 0.5} kg) • ` : ''}${o.items.bread ? `Bread x${o.items.bread} • ` : ''}${o.items.dahi ? `Dahi x${o.items.dahi} packet` : ''}</small><br>
@@ -290,7 +290,11 @@ async function renderAdmin() {
       <button class="btn" onclick="saveUpi()">UPI Settings Save Karo</button>
       <h3 style="margin-top:18px">📷 UPI QR Upload</h3>
       ${settings.qrUrl ? `<img class="qrimg" src="${settings.qrUrl}">` : '<p class="muted">Abhi QR nahi laga hai.</p>'}
-      <input type="file" id="qrfile" accept="image/*"><button class="btn secondary" onclick="uploadQr()">QR Upload Karo</button></div>`;
+      <input type="file" id="qrfile" accept="image/*"><button class="btn secondary" onclick="uploadQr()">QR Upload Karo</button>
+      <h3 style="margin-top:18px">📢 Notice Board</h3>
+      <p class="muted">Jo notice yahan likhoge, wo sab students ko Order, Leave aur My Orders — teeno pages ke upar dikhega. Khaali karke save karne se notice hat jayega.</p>
+      <textarea id="noticeText" rows="2" maxlength="300" placeholder="e.g. Aaj doodh 6 baje milega — dukaan par bheed hai">${esc(settings.notice || '')}</textarea>
+      <span><button class="btn" onclick="saveNotice()">Notice Lagao</button> ${settings.notice ? '<button class="btn danger" onclick="clearNotice()">Notice Hatao</button>' : ''}</span></div>`;
 }
 async function userAct(id, act) {
   const opts = { method: 'POST' };
@@ -333,6 +337,10 @@ async function uploadQr() {
     settings = await api('/api/admin/qr', { method: 'POST', body: fd }); toast('QR upload ho gaya — ab ye permanent save hai'); renderAdmin();
   } catch (e) { toast(e.message); }
 }
+function noticeHtml() {
+  if (!settings || !settings.notice) return '';
+  return `<div class="noticebar">📢 <span>${esc(settings.notice)}</span></div>`;
+}
 function itemsShort(o) {
   return `${o.items.fullCream ? `FC x${o.items.fullCream} ` : ''}${o.items.toned ? `Toned x${o.items.toned} ` : ''}${o.items.banana ? `Kela ${o.items.banana} aadha kg (${o.items.banana * 0.5} kg) ` : ''}${o.items.bread ? `Bread x${o.items.bread} ` : ''}${o.items.dahi ? `Dahi x${o.items.dahi} packet` : ''}`;
 }
@@ -347,6 +355,15 @@ function khataHtml(k) {
   return `<div class="totalrow" style="font-size:16px"><span><b>Kul Payment Baki</b> <small class="muted">(${k.count} orders)</small></span><b>₹${k.totalBaki}</b></div>
   <h4 style="margin:14px 0 4px">Student-wise Baki</h4>${studs}
   <h4 style="margin:16px 0 4px">Baki Orders (naye pehle)</h4>${ords}`;
+}
+async function saveNotice() {
+  const notice = $('#noticeText').value.trim();
+  try { settings = await api('/api/admin/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notice }) }); toast(notice ? 'Notice lag gaya 📢' : 'Notice hat gaya'); renderAdmin(); }
+  catch (e) { toast(e.message); }
+}
+async function clearNotice() {
+  try { settings = await api('/api/admin/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notice: '' }) }); toast('Notice hat gaya'); renderAdmin(); }
+  catch (e) { toast(e.message); }
 }
 async function copyReport() {
   try { const r = await api('/api/report'); await navigator.clipboard.writeText(r.text); toast('WhatsApp report copy ho gaya 📋'); }

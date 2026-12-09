@@ -15,7 +15,7 @@ const MONGODB_URI = process.env.MONGODB_URI || '';
 
 const ROSTER = ['Satyam', 'Aryan', 'Vedant', 'Ansh', 'Shubham', 'Rohit', 'Divyanshu', 'Abhay', 'Sudhanshu'];
 const ANCHOR = '2026-12-06'; // Satyam day 1
-const DEFAULT_SETTINGS = { prices: { fullCream: 35, toned: 30, banana: 10, bread: 30, dahi: 10 }, qrUrl: null, upiId: '', payeeName: 'CampusDoodh' };
+const DEFAULT_SETTINGS = { prices: { fullCream: 35, toned: 30, banana: 10, bread: 30, dahi: 10 }, qrUrl: null, upiId: '', payeeName: 'CampusDoodh', notice: '' };
 function normalizeSettings(s) {
   s = s || {};
   return {
@@ -26,7 +26,8 @@ function normalizeSettings(s) {
     qrUrl: s.qrData || s.qrUrl || null,
     qrData: s.qrData || null,
     upiId: String(s.upiId || '').trim(),
-    payeeName: String(s.payeeName || '').trim() || 'CampusDoodh'
+    payeeName: String(s.payeeName || '').trim() || 'CampusDoodh',
+    notice: String(s.notice || '').slice(0, 300)
   };
 }
 function publicSettings(s) { const { qrData, ...rest } = s; return rest; }
@@ -387,6 +388,7 @@ app.put('/api/admin/settings', auth, currentUser, needAdmin, async (req, res) =>
     s.upiId = upi;
   }
   if (req.body.payeeName !== undefined) s.payeeName = String(req.body.payeeName || '').trim().slice(0, 50) || 'CampusDoodh';
+  if (req.body.notice !== undefined) s.notice = String(req.body.notice || '').trim().slice(0, 300);
   await store.saveSettings(s);
   res.json(publicSettings(await store.getSettings()));
 });
