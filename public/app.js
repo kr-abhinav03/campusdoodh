@@ -34,7 +34,7 @@ let searchQ = '', activeCat = 'All';
 // Note: Direct UPI app buttons (GPay/PhonePe/Paytm) 2026-12-09 ko hata diye gaye
 // hain — PhonePe "security reasons" se block kar raha tha aur baaki apps bhi
 // reliably nahi khul rahe the. Payment sirf QR scan (ya UPI ID manually) se hoga.
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); setTimeout(() => t.classList.add('hidden'), 3200); }
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden') ; setTimeout(() => t.classList.add('hidden'), 3200); }
 async function api(path, opts = {}) {
   const r = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + token } });
   const data = await r.json().catch(() => ({}));
@@ -107,11 +107,11 @@ function renderAuth(mode = 'login') {
         <button class="tab ${mode === 'register' ? 'active' : ''}" onclick="renderAuth('register')">Register</button>
       </div>
       <div id="aerr"></div>
-      ${mode === 'register' ? '<input id="aname" placeholder="Poora Naam (e.g. Vedant Kumar)">' : ''}
+      ${mode === 'register' ? '<input id="aname" placeholder="Poora Naam (e.g. Abhinav kumar)">' : ''}
       <input id="aemail" type="email" placeholder="College Email (@glbajajgroup.org)">
       <input id="apass" type="password" placeholder="Password">
-      <button class="btn" onclick="doAuth('${mode}')">${mode === 'register' ? 'Register Karo' : 'Login Karo'}</button>
-      ${mode === 'login' ? '<p style="text-align:center;margin-top:12px"><a href="#" onclick="renderForgot();return false">🔑 Password bhool gaye?</a></p>' : ''}
+      <button class="btn" onclick="doAuth('${mode}')">${mode === 'register' ? 'Register ' : 'Login '}</button>
+      ${mode === 'login' ? '<p style="text-align:center;margin-top:12px"><a href="#" onclick="renderForgot();return false">🔑 Forgot Password? </a></p>' : ''}
       ${mode === 'register' ? '<p class="muted" style="margin-top:10px">Note: Sabse pehla account Admin (owner) banega. Baaki accounts Admin approval ke baad chalenge.</p>' : ''}
     </div></div>`;
 }
