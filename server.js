@@ -8,6 +8,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const multer = require('multer');
+const webpush = require('web-push');
 
 const PORT = process.env.PORT || 3000;
 const JWT_SECRET = process.env.JWT_SECRET || 'DEV-SECRET-CHANGE-ME-campusdoodh'; // DEV DEFAULT - set JWT_SECRET in production!
@@ -27,10 +28,12 @@ function normalizeSettings(s) {
     qrData: s.qrData || null,
     upiId: String(s.upiId || '').trim(),
     payeeName: String(s.payeeName || '').trim() || 'CampusDoodh',
-    notice: String(s.notice || '').slice(0, 300)
+    notice: String(s.notice || '').slice(0, 300),
+    vapidPublic: s.vapidPublic || null,
+    vapidPrivate: s.vapidPrivate || null
   };
 }
-function publicSettings(s) { const { qrData, ...rest } = s; return rest; }
+function publicSettings(s) { const { qrData, vapidPrivate, ...rest } = s; return rest; }
 
 // ---------- Date helpers (Asia/Kolkata) ----------
 function istNow() {
@@ -93,7 +96,7 @@ async function initData() {
     const client = new MongoClient(MONGODB_URI);
     await client.connect();
     const db = client.db();
-    mongo = { users: db.collection('users'), orders: db.collection('orders'), leaves: db.collection('leaves'), settings: db.collection('settings') };
+    mongo = { users: db.collection('users'), orders: db.collection('orders'), leaves: db.collection('leaves'), settings: db.collection('settings'), pushsubs: db.collection('pushsubs') };
     console.log('Connected to MongoDB');
   } else {
     loadJson(); saveJson();
@@ -391,6 +394,9 @@ app.put('/api/admin/settings', auth, currentUser, needAdmin, async (req, res) =>
   if (req.body.notice !== undefined) s.notice = String(req.body.notice || '').trim().slice(0, 300);
   await store.saveSettings(s);
   res.json(publicSettings(await store.getSettings()));
+  // Naya notice laga hai toh sab subscribed phones par notification bhej do
+  // (response ke baad, background me — admin ko wait nahi karna padta).
+  if (req.body.notice !== undefined && s.notice) sendPushAll('📢 CampusDoodh Notice', s.notice);
 });
 app.post('/api/admin/qr', auth, currentUser, needAdmin, uploadMem.single('qr'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'QR image select karo' });
@@ -427,11 +433,46 @@ app.get('/api/report', auth, currentUser, needAdmin, async (req, res) => {
   res.json({ text, duty });
 });
 
+app.get('/api/push/key', async (req, res) => { res.json({ publicKey: await ensureVapid() }); });
+app.post('/api/push/subscribe', auth, currentUser, async (req, res) => {
+  const sub = req.body && req.body.subscription ? req.body.subscription : req.body;
+  if (!sub || !sub.endpoint) return res.status(400).json({ error: 'Subscription galat hai' });
+  const all = await store.all('pushsubs');
+  const existing = all.find(x => x.endpoint === sub.endpoint);
+  if (existing) { await store.update('pushsubs', existing.id, { userId: req.user.id, subscription: sub }); return res.json({ ok: true }); }
+  await store.insert('pushsubs', { id: crypto.randomUUID(), userId: req.user.id, endpoint: sub.endpoint, subscription: sub, createdAt: new Date().toISOString() });
+  res.json({ ok: true });
+});
+
+
 app.use((err, req, res, next) => {
   if (err) return res.status(400).json({ error: err.message || 'Kuch galat ho gaya' });
   next();
 });
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
-initData().then(() => app.listen(PORT, () => console.log(`CampusDoodh running on http://localhost:${PORT}`)))
+// ---------- Web Push (phone notifications) ----------
+// VAPID keys pehli baar apne aap ban jati hain aur settings me save rehti hain —
+// koi manual setup nahi chahiye. Private key kabhi API se bahar nahi jati.
+async function ensureVapid() {
+  const s = await store.getSettings();
+  if (!s.vapidPublic || !s.vapidPrivate) {
+    const keys = webpush.generateVAPIDKeys();
+    s.vapidPublic = keys.publicKey; s.vapidPrivate = keys.privateKey;
+    await store.saveSettings(s);
+  }
+  webpush.setVapidDetails('mailto:admin@campusdoodh.app', s.vapidPublic, s.vapidPrivate);
+  return s.vapidPublic;
+}
+async function sendPushAll(title, body) {
+  try {
+    const subs = await store.all('pushsubs');
+    const payload = JSON.stringify({ title, body });
+    await Promise.all(subs.map(async (sub) => {
+      try { await webpush.sendNotification(sub.subscription, payload); }
+      catch (e) { if (e.statusCode === 404 || e.statusCode === 410) await store.remove('pushsubs', sub.id); }
+    }));
+  } catch (e) { console.log('Push bhejne me dikkat:', e.message); }
+}
+initData().then(async () => { await ensureVapid().catch(e => console.log('VAPID setup error:', e.message)); app.listen(PORT, () => console.log(`CampusDoodh running on http://localhost:${PORT}`)); })
   .catch(e => { console.error('Data init failed:', e); process.exit(1); });

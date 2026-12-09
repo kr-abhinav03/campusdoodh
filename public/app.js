@@ -58,6 +58,40 @@ async function loadMain() {
   settings = await api('/api/settings');
   duty = await api('/api/duty');
   renderMain();
+  maybeAutoSubscribe();
+}
+// ===== Phone Push Notifications =====
+function urlB64ToUint8(base64String) {
+  const padding = '='.repeat((4 - base64String.length % 4) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = window.atob(base64); const arr = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
+  return arr;
+}
+async function subscribePush() {
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    const { publicKey } = await api('/api/push/key');
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8(publicKey) });
+  }
+  await api('/api/push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subscription: sub }) });
+  return true;
+}
+async function enableNotifications() {
+  if (!('Notification' in window) || !('PushManager' in window)) return toast('Is browser me notification support nahi hai — Chrome use karo');
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') return toast('Notification ki permission nahi mili — browser settings se allow karo');
+    await subscribePush();
+    toast('🔔 Notification ON ho gaya! Ab har notice phone par aayega');
+  } catch (e) { toast('Notification on nahi ho paya: ' + e.message); }
+}
+async function maybeAutoSubscribe() {
+  try {
+    if (!('Notification' in window) || !('PushManager' in window)) return;
+    if (Notification.permission === 'granted') await subscribePush();
+  } catch { /* chup chaap rehne do */ }
 }
 function logout() { token = ''; me = null; localStorage.removeItem('cd-token'); location.reload(); }
 
