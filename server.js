@@ -13,7 +13,7 @@ const PORT = process.env.PORT || 3000;
 const JWT_SECRET = process.env.JWT_SECRET || 'DEV-SECRET-CHANGE-ME-campusdoodh'; // DEV DEFAULT - set JWT_SECRET in production!
 const MONGODB_URI = process.env.MONGODB_URI || '';
 
-const ROSTER = ['Satyam', 'Aryan', 'Vedant', 'Ansh', 'Shubham', 'Rohit', 'Divyanshu Kumar Singh', 'Abhay', 'Sudhanshu'];
+const ROSTER = ['Satyam', 'Aryan', 'Vedant', 'Ansh', 'Shubham', 'Rohit', 'Divyanshu ', 'Abhay', 'Sudhanshu'];
 const ANCHOR = '2026-12-06'; // Satyam day 1
 const DEFAULT_SETTINGS = { prices: { fullCream: 35, toned: 30, banana: 10, bread: 30, dahi: 10 }, qrUrl: null, upiId: '', payeeName: 'CampusDoodh' };
 function normalizeSettings(s) {
