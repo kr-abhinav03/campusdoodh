@@ -1,11 +1,9 @@
-// CampusDoodh frontend (plain JS SPA) with micro-interactions
+// CampusDoodh frontend (plain JS SPA)
 const $ = s => document.querySelector(s);
 const app = $('#app');
 let token = localStorage.getItem('cd-token') || '';
 let me = null, settings = null, duty = null, tab = 'order';
 let qty = { fullCream: 0, toned: 0, banana: 0, bread: 0, dahi: 0 };
-/* Entrance animation state */
-let hasBooted = false;
 const PRODUCTS = [
   { key: 'fullCream', name: 'Full Cream Milk', unit: '500 ml' },
   { key: 'toned', name: 'Toned Milk', unit: '500 ml' },
@@ -13,31 +11,9 @@ const PRODUCTS = [
   { key: 'bread', name: 'Bread', unit: 'Packet' },
   { key: 'dahi', name: 'Dahi (Curd)', unit: 'Packet' }
 ];
-function upiParams(total) {
-  return `pa=${encodeURIComponent(settings.upiId)}&pn=${encodeURIComponent(settings.payeeName || 'CampusDoodh')}&am=${total}&cu=INR&tn=CampusDoodhOrder`;
-}
-function upiLink(total, app) {
+function upiLink(total) {
   if (!settings || !settings.upiId || !(total > 0)) return '';
-  const q = upiParams(total);
-  if (app === 'gpay') return `tez://upi/pay?${q}`;
-  if (app === 'phonepe') return `phonepe://pay?${q}`;
-  if (app === 'paytm') return `paytmmp://pay?${q}`;
-  return `upi://pay?${q}`;
-}
-// App-specific button: pehle usi app ka scheme try karo; agar ~1.8 sec me
-// page hidden nahi hua (matlab app installed nahi / khula nahi), toh generic
-// upi:// link khol do taaki UPI app chooser aa jaye.
-function payWithApp(e, appUrl, fallbackUrl) {
-  e.preventDefault();
-  let appOpened = false;
-  const onVis = () => { if (document.hidden) appOpened = true; };
-  document.addEventListener('visibilitychange', onVis);
-  window.location.href = appUrl;
-  setTimeout(() => {
-    document.removeEventListener('visibilitychange', onVis);
-    if (!appOpened && !document.hidden) window.location.href = fallbackUrl;
-  }, 1800);
-  return false;
+  return `upi://pay?pa=${encodeURIComponent(settings.upiId)}&pn=${encodeURIComponent(settings.payeeName || 'CampusDoodh')}&am=${total}&cu=INR&tn=CampusDoodhOrder`;
 }
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); setTimeout(() => t.classList.add('hidden'), 3200); }
 async function api(path, opts = {}) {
@@ -54,8 +30,6 @@ async function boot() {
   try {
     me = (await api('/api/me')).user;
     if (me.status !== 'approved') return renderPending();
-    // Mark as booted after first render so entrance animations don't re-trigger
-    hasBooted = true;
     await loadMain();
   } catch { token = ''; localStorage.removeItem('cd-token'); renderAuth(); }
 }
@@ -70,10 +44,9 @@ function logout() { token = ''; me = null; localStorage.removeItem('cd-token'); 
 
 function renderAuth(mode = 'login') {
   $('#topbar').classList.add('hidden');
-  const isRegister = mode === 'register';
-  app.innerHTML = `<div class="authwrap stagger">
-    <div class="logo" style="font-size:48px;margin-bottom:12px">🥛</div>
-    <h2 style="text-align:center;margin-bottom:8px">CampusDoodh</h2>
+  app.innerHTML = `<div class="authwrap">
+    <div class="logo">🥛</div>
+    <h2 style="text-align:center">CampusDoodh</h2>
     <p class="muted" style="text-align:center;margin-bottom:16px">Doodh aur daily essentials, bina jhanjhat ke order karo.</p>
     <div class="card">
       <div class="tabs">
@@ -81,26 +54,12 @@ function renderAuth(mode = 'login') {
         <button class="tab ${mode === 'register' ? 'active' : ''}" onclick="renderAuth('register')">Register</button>
       </div>
       <div id="aerr"></div>
-      ${isRegister ? '<input id="aname" placeholder="Poora Naam (e.g. Vedant Kumar)">' : ''}
+      ${mode === 'register' ? '<input id="aname" placeholder="Poora Naam (e.g. Vedant Kumar)">' : ''}
       <input id="aemail" type="email" placeholder="College Email (@glbajajgroup.org)">
       <input id="apass" type="password" placeholder="Password">
-      <button class="btn" onclick="doAuth('${mode}')">${isRegister ? 'Register Karo' : 'Login Karo'}</button>
-      ${isRegister ? '<p class="muted" style="margin-top:10px">Note: Sabse pehla account Admin (owner) banega. Baaki accounts Admin approval ke baad chalenge.</p>' : ''}
+      <button class="btn" onclick="doAuth('${mode}')">${mode === 'register' ? 'Register Karo' : 'Login Karo'}</button>
+      ${mode === 'register' ? '<p class="muted" style="margin-top:10px">Note: Sabse pehla account Admin (owner) banega. Baaki accounts Admin approval ke baad chalenge.</p>' : ''}
     </div></div>`;
-  // Trigger staggered entrance on next microtask
-  requestAnimationFrame(() => {
-    const items = app.querySelectorAll('.authwrap .card > *');
-    items.forEach((item, i) => {
-      item.style.transitionDelay = `${0.1 + i * 0.1}s`;
-      item.style.opacity = '0';
-      item.style.transform = 'translateY(10px)';
-      setTimeout(() => {
-        item.style.opacity = '';
-        item.style.transform = '';
-        item.style.transitionDelay = '';
-      }, 300);
-    });
-  });
 }
 async function doAuth(mode) {
   const email = $('#aemail').value.trim(), password = $('#apass').value;
@@ -135,22 +94,6 @@ function dutyHero() {
     <p style="margin-top:6px">Aaj doodh layenge:</p><div class="big">${esc(duty.allotted || '—')}</div></div>`;
 }
 function renderMain() {
-  // Add staggered entrance to main content
-  if (!hasBooted) {
-    requestAnimationFrame(() => {
-      const cards = app.querySelectorAll('.card');
-      cards.forEach((card, i) => {
-        card.style.transitionDelay = `${0.1 + i * 0.08}s`;
-        card.style.opacity = '0';
-        card.style.transform = 'translateY(15px)';
-        setTimeout(() => {
-          card.style.opacity = '';
-          card.style.transform = '';
-          card.style.transitionDelay = '';
-        }, 280);
-      });
-    });
-  }
   if (tab === 'order') renderOrder();
   else if (tab === 'leave') renderLeave();
   else if (tab === 'history') renderHistory();
@@ -162,64 +105,28 @@ function totals() {
 }
 function renderOrder() {
   const t = totals();
-  const productHtml = PRODUCTS.map(p => {
-    const q = qty[p.key];
-    const stepperCls = 'stepper';
-    return `<div class="product product-${p.key}" onmouseenter="this.style.background='var(--cream)'" onmouseleave="this.style.background='transparent'">
-      <div class="pinfo">
-        <b>${p.name}</b>
-        <br><small class="muted">₹${settings.prices[p.key]} / ${p.unit}</small>
-      </div>
-      <div class="stepper">
-        <button onclick="chQty('${p.key}',-1)" ${q <= 0 ? 'disabled' : ''} aria-label="Decrease ${p.name} quantity">−</button>
-        <span class="qty" id="q-${p.key}">${q}</span>
-        <button onclick="chQty('${p.key}',1)" ${q >= 99 ? 'disabled' : ''} aria-label="Increase ${p.name} quantity">+</button>
-      </div>
-    </div>`;
-  }).join('');
-
-  app.innerHTML = tabsHtml() + dutyHero() + `<div id="oerr"></div>
-    <div class="card order-card">
-      <h2>🛒 Aaj ka Order</h2>
-      <p class="muted">Cutoff: 4:00 PM • Ek din me max 2 milk units (1 litre)</p><br>
-      ${productHtml}
-      <div class="totalrow"><span>Subtotal</span><span>₹${t.sub}</span></div>
-      <div class="totalrow"><span>Order Fee ${me.fee === 1 ? '(Duty/Admin ₹1)' : '(₹5)'}</span><span>₹${t.sub > 0 ? t.fee : 0}</span></div>
-      <div class="totalrow grand"><span>Total</span><span>₹${t.total}</span></div>
-      ${qty.banana ? `<p class="muted">Kela: ${qty.banana} aadha kg (kul ${qty.banana * 0.5} kg)</p>` : ''}
+  app.innerHTML = tabsHtml() + dutyHero() + `<div id="oerr"></div><div class="card"><h2>🛒 Aaj ka Order</h2>
+    <p class="muted">Cutoff: 4:00 PM • Ek din me max 2 milk units (1 litre)</p><br>
+    ${PRODUCTS.map(p => `<div class="product"><div class="pinfo"><b>${p.name}</b><br><small class="muted">₹${settings.prices[p.key]} / ${p.unit}</small></div>
+      <div class="stepper"><button onclick="chQty('${p.key}',-1)">−</button><span class="qty" id="q-${p.key}">${qty[p.key]}</span><button onclick="chQty('${p.key}',1)">+</button></div></div><hr style="border:none;border-top:1px solid var(--border);margin:10px 0">`).join('')}
+    <div class="totalrow"><span>Subtotal</span><span>₹${t.sub}</span></div>
+    <div class="totalrow"><span>Order Fee ${me.fee === 1 ? '(Duty/Admin ₹1)' : '(₹5)'}</span><span>₹${t.sub > 0 ? t.fee : 0}</span></div>
+    <div class="totalrow grand"><span>Total</span><span>₹${t.total}</span></div>
+    ${qty.banana ? `<p class="muted">Kela: ${qty.banana} aadha kg (kul ${qty.banana * 0.5} kg)</p>` : ''}
     </div>
-    <div class="card">
-      <h3>💳 Payment</h3>
-      ${settings.qrUrl ? `<img class="qrimg" src="${settings.qrUrl}" alt="UPI QR"><p class="muted" style="text-align:center">UPI QR scan karke ₹${t.total} pay karo</p>` : '<p class="muted">Admin ne abhi UPI QR nahi lagaya hai.</p>'}
-      ${upiLink(t.total) ? `<div class="upibox">
-        <a class="btn" href="${upiLink(t.total)}">📱 UPI App se Pay Karo — ₹${t.total}<br><small>(GPay / PhonePe / Paytm)</small></a>
-        <div class="upirow">
-          <a class="btn secondary" href="${upiLink(t.total, 'gpay')}" onclick="return payWithApp(event, '${upiLink(t.total, 'gpay')}', '${upiLink(t.total)}')">GPay</a>
-          <a class="btn secondary" href="${upiLink(t.total, 'phonepe')}" onclick="return payWithApp(event, '${upiLink(t.total, 'phonepe')}', '${upiLink(t.total)}')">PhonePe</a>
-          <a class="btn secondary" href="${upiLink(t.total, 'paytm')}" onclick="return payWithApp(event, '${upiLink(t.total, 'paytm')}', '${upiLink(t.total)}')">Paytm</a>
-        </div>
-        <p class="muted" style="text-align:center">Apne app wala button dabao — wahi app ₹${t.total} ke saath khulega. Woh app na ho toh UPI chooser khul jayega. Pay karke screenshot yahi upload karo.</p>
-      </div>` : ''}
-      <label class="muted">Payment Screenshot (mandatory)</label>
-      <input type="file" id="shot" accept="image/*">
-      <button class="btn" onclick="placeOrder()">✅ Order Place Karo</button>
-    </div>`;
+    <div class="card"><h3>💳 Payment</h3>
+    ${settings.qrUrl ? `<img class="qrimg" src="${settings.qrUrl}" alt="UPI QR"><p class="muted" style="text-align:center">UPI QR scan karke ₹${t.total} pay karo</p>` : '<p class="muted">Admin ne abhi UPI QR nahi lagaya hai.</p>'}
+    ${upiLink(t.total) ? `<div class="upibox"><a class="btn" href="${upiLink(t.total)}">📱 UPI App se Pay Karo — ₹${t.total}<br><small>(GPay / PhonePe / Paytm)</small></a>
+      <div class="upirow"><a class="btn secondary" href="${upiLink(t.total)}">GPay</a><a class="btn secondary" href="${upiLink(t.total)}">PhonePe</a><a class="btn secondary" href="${upiLink(t.total)}">Paytm</a></div>
+      <p class="muted" style="text-align:center">Button dabate hi tumhara UPI app ₹${t.total} ke saath khul jayega. Pay karke screenshot yahi upload karo.</p></div>` : ''}
+    <label class="muted">Payment Screenshot (mandatory)</label>
+    <input type="file" id="shot" accept="image/*">
+    <button class="btn" onclick="placeOrder()">✅ Order Place Karo</button></div>`;
 }
 function chQty(k, d) {
-  const prev = qty[k];
   qty[k] = Math.max(0, Math.min(99, qty[k] + d));
-  if ((qty.fullCream + qty.toned) > 2) { qty[k] = prev; toast('Max 2 milk units (1 litre) per day!'); return; }
+  if ((qty.fullCream + qty.toned) > 2) { qty[k] -= d; toast('Max 2 milk units (1 litre) per day!'); return; }
   renderOrder();
-  // Re-apply focus-visible styles after render
-  requestAnimationFrame(() => {
-    const stepper = document.querySelector('.stepper');
-    if (stepper) {
-      const inputs = stepper.querySelectorAll('span.qty');
-      inputs.forEach(inp => {
-        inp.style.outcome = 'auto';  // reset
-      });
-    }
-  });
 }
 async function placeOrder() {
   const f = $('#shot').files[0];
