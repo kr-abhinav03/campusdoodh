@@ -34,7 +34,7 @@ let searchQ = '', activeCat = 'All';
 // Note: Direct UPI app buttons (GPay/PhonePe/Paytm) 2026-12-09 ko hata diye gaye
 // hain — PhonePe "security reasons" se block kar raha tha aur baaki apps bhi
 // reliably nahi khul rahe the. Payment sirf QR scan (ya UPI ID manually) se hoga.
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden') ; setTimeout(() => t.classList.add('hidden'), 3200); }
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); setTimeout(() => t.classList.add('hidden'), 3200); }
 async function api(path, opts = {}) {
   const r = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + token } });
   const data = await r.json().catch(() => ({}));
@@ -107,11 +107,11 @@ function renderAuth(mode = 'login') {
         <button class="tab ${mode === 'register' ? 'active' : ''}" onclick="renderAuth('register')">Register</button>
       </div>
       <div id="aerr"></div>
-      ${mode === 'register' ? '<input id="aname" placeholder="Poora Naam (e.g. Abhinav kumar)">' : ''}
+      ${mode === 'register' ? '<input id="aname" placeholder="Poora Naam (e.g. Vedant Kumar)">' : ''}
       <input id="aemail" type="email" placeholder="College Email (@glbajajgroup.org)">
       <input id="apass" type="password" placeholder="Password">
-      <button class="btn" onclick="doAuth('${mode}')">${mode === 'register' ? 'Register ' : 'Login '}</button>
-      ${mode === 'login' ? '<p style="text-align:center;margin-top:12px"><a href="#" onclick="renderForgot();return false">🔑 Forgot Password? </a></p>' : ''}
+      <button class="btn" onclick="doAuth('${mode}')">${mode === 'register' ? 'Register Karo' : 'Login Karo'}</button>
+      ${mode === 'login' ? '<p style="text-align:center;margin-top:12px"><a href="#" onclick="renderForgot();return false">🔑 Password bhool gaye?</a></p>' : ''}
       ${mode === 'register' ? '<p class="muted" style="margin-top:10px">Note: Sabse pehla account Admin (owner) banega. Baaki accounts Admin approval ke baad chalenge.</p>' : ''}
     </div></div>`;
 }
@@ -320,7 +320,8 @@ async function renderAdmin() {
   app.innerHTML = tabsHtml() + '<div class="card"><div class="skeleton"></div></div>';
   const [totals, users, orders, khata, resets] = await Promise.all([api('/api/admin/totals'), api('/api/admin/users'), api('/api/admin/orders'), api('/api/admin/khata'), api('/api/admin/resets')]);
   const pending = users.filter(u => u.status === 'pending'), others = users.filter(u => u.status !== 'pending');
-  app.innerHTML = tabsHtml() + `
+  app.innerHTML = tabsHtml() + adminNavHtml(pending.length, orders.length, khata.count) + `
+    <div class="asec" data-sec="hisaab">
     <div class="card"><h2>⚙️ Admin — Aaj ka Hisaab (${esc(totals.date)})</h2>
       <p>🥛 Aaj doodh layenge: <b>${esc(totals.duty.allotted || '—')}</b>${totals.duty.scheduledOnLeave ? ` <span class="muted">(<s>${esc(totals.duty.scheduled)}</s> On Leave)</span>` : ''}</p><br>
       <div class="kpis">
@@ -332,6 +333,8 @@ async function renderAdmin() {
         <div class="kpi"><div class="n">${totals.orderCount}</div>Total Orders</div>
         <div class="kpi"><div class="n">₹${totals.totalValue}</div>Total Amount</div>
       </div><br><button class="btn" onclick="copyReport()">📋 WhatsApp Report Copy Karo</button></div>
+    </div>
+    <div class="asec" data-sec="users">
     <div class="card"><h3>👥 Pending Approvals (${pending.length})</h3>
       <p class="muted" style="margin-bottom:10px">Approve karne se pehle bande ka order fee select karo — default rule se rakhna hai toh box khaali chhod do.</p>
       ${pending.length ? pending.map(u => `<div class="userrow"><div class="uinfo2"><b>${esc(u.name)}</b><br><small class="muted">${esc(u.email)}</small><br><span class="badge">Pending</span> <small class="muted">Default fee: ₹${u.fee}</small></div>
@@ -343,10 +346,16 @@ async function renderAdmin() {
       ${window._lastReset ? `<div class="tempbox">✅ <b>${esc(window._lastReset.name)}</b> ka temporary password: <b style="font-size:17px">${esc(window._lastReset.temp)}</b><br><small>Ye password us bande ko bata do (WhatsApp par bhej sakte ho). Wo isse login karke My Orders page se apna password badal lega. Ye box dobara nahi dikhega — password abhi note kar lo.</small></div>` : ''}
       ${resets.length ? resets.map(r => `<div class="userrow"><div class="uinfo2"><b>${esc(r.name)}</b><br><small class="muted">${esc(r.email)} • ${esc(r.createdAt.slice(0, 10))}</small></div>
       <div class="uact"><span><button class="btn" onclick="resetAct('${r.id}','approve')">Reset Karo</button> <button class="btn danger" onclick="resetAct('${r.id}','reject')">Reject</button></span></div></div>`).join('') : '<p class="muted">Koi reset request nahi hai.</p>'}</div>
+    </div>
+    <div class="asec" data-sec="orders">
     <div class="card"><h3>🧾 Aaj ke Orders</h3>
       ${orders.length ? orders.map(o => `<div style="border-bottom:1px solid var(--border);padding:8px 0"><b>${esc(o.studentName)}</b> <small class="muted">${esc(o.studentEmail)}</small> ${o.paid ? '<span class="badge green">💰 Paid</span>' : '<span class="badge">⏳ Payment Baki</span>'}<br><small>${itemsShort(o)}</small> — <b>₹${o.total}</b> (fee ₹${o.fee}) • <a href="${o.screenshot}" target="_blank">Screenshot</a> • <button class="btn ${o.paid ? 'secondary' : ''} small" onclick="togglePaid('${o.id}', ${!o.paid})">${o.paid ? '↩ Unpaid Karo' : '✓ Paid Mark Karo'}</button></div>`).join('') : '<p class="muted">Aaj abhi koi order nahi aaya.</p>'}</div>
+    </div>
+    <div class="asec" data-sec="khata">
     <div class="card"><h3>📒 Khata — Payment Tracking</h3>
       ${khataHtml(khata)}</div>
+    </div>
+    <div class="asec" data-sec="settings">
     <div class="card"><h3>💰 Prices Settings (₹)</h3>
       ${PRODUCTS.map(p => `<label class="muted">${p.name} / ${p.unit}</label><input type="number" id="pr-${p.key}" value="${settings.prices[p.key]}">`).join('')}
       <button class="btn" onclick="savePrices()">Prices Save Karo</button>
@@ -363,7 +372,20 @@ async function renderAdmin() {
       <h3 style="margin-top:18px">📢 Notice Board</h3>
       <p class="muted">Jo notice yahan likhoge, wo sab students ko Order, Leave aur My Orders — teeno pages ke upar dikhega. Khaali karke save karne se notice hat jayega.</p>
       <textarea id="noticeText" rows="2" maxlength="300" placeholder="e.g. Aaj doodh 6 baje milega — dukaan par bheed hai">${esc(settings.notice || '')}</textarea>
-      <span><button class="btn" onclick="saveNotice()">Notice Lagao</button> ${settings.notice ? '<button class="btn danger" onclick="clearNotice()">Notice Hatao</button>' : ''}</span></div>`;
+      <span><button class="btn" onclick="saveNotice()">Notice Lagao</button> ${settings.notice ? '<button class="btn danger" onclick="clearNotice()">Notice Hatao</button>' : ''}</span></div>
+    </div>`;
+  adminGo(adminSec, true);
+}
+let adminSec = 'hisaab';
+function adminNavHtml(pendingCount, orderCount, khataCount) {
+  const chip = (sec, label, count) => `<button class="achip ${adminSec === sec ? 'active' : ''}" data-chip="${sec}" onclick="adminGo('${sec}')">${label}${count ? ` <span class="achipcount">${count}</span>` : ''}</button>`;
+  return `<div class="adminnav">${chip('hisaab', '📊 Hisaab')}${chip('users', '👥 Users', pendingCount)}${chip('orders', '🧾 Orders', orderCount)}${chip('khata', '📒 Khata', khataCount)}${chip('settings', '⚙️ Settings')}</div>`;
+}
+function adminGo(sec, stay) {
+  adminSec = sec;
+  document.querySelectorAll('.asec').forEach(el => { el.style.display = el.dataset.sec === sec ? '' : 'none'; });
+  document.querySelectorAll('.achip').forEach(el => { el.classList.toggle('active', el.dataset.chip === sec); });
+  if (!stay) window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 async function userAct(id, act) {
   const opts = { method: 'POST' };
