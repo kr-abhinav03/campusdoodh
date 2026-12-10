@@ -147,3 +147,18 @@ textarea{width:100%;padding:11px 12px;border:1.5px solid var(--border,#d8e2dc);b
 .achip.active{background:var(--deep,#103F32);color:#fff}
 .achipcount{background:#e11d48;color:#fff;font-size:11px;font-weight:800;min-width:19px;height:19px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;padding:0 5px}
 .achip.active .achipcount{background:var(--lime,#CDEB78);color:#103F32}
+
+/* ===== Header Mobile Fix: Logout/Bell hamesha screen ke andar ===== */
+.uinfo span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:170px}
+.uinfo small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px}
+@media (max-width:600px){
+  header{padding:11px 12px;gap:8px}
+  .brand{font-size:17.5px;flex-shrink:0}
+  .brand::after{width:7px;height:7px;margin-left:5px}
+  .userbox{gap:6px;min-width:0}
+  .uinfo{font-size:12.5px;line-height:1.2}
+  .uinfo span{max-width:84px}
+  .uinfo small{display:none}
+  header .btn.ghost{min-height:36px;padding:6px 10px;font-size:13px}
+  #bellBtn{padding:6px 9px;font-size:15px}
+}
