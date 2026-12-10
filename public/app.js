@@ -180,7 +180,7 @@ function totals() {
 // ---------- Blinkit-style shop UI ----------
 function dutyStrip() {
   if (!duty) return '';
-  return `<div class="dutystrip"><span>🥛 Aaj doodh layenge: <b>${esc(duty.allotted || '—')}</b>${duty.scheduledOnLeave ? ` <span class="badge">On Leave: ${esc(duty.scheduled)}</span>` : ''}</span><span class="muted">${esc(duty.date)}</span></div>`;
+  return `<div class="dutystrip"><span>🥛 Aaj doodh layenge: <b>${esc(duty.allotted || '—')}</b>${duty.scheduledOnLeave ? ` <span class="badge">On Leave: ${esc(duty.scheduled)}</span>` : ''}${duty.arrived ? ` <span class="badge green">✅ Doodh Aa Gaya (${esc(duty.arrived.at)})</span>` : ''}</span><span class="muted">${esc(duty.date)}</span></div>`;
 }
 function visibleProducts() {
   return PRODUCTS.filter(p => (activeCat === 'All' || p.cat === activeCat) && p.name.toLowerCase().includes(searchQ.toLowerCase()));
@@ -285,7 +285,8 @@ async function addLeave() {
 async function cancelLeave(id) { try { await api('/api/leaves/' + id, { method: 'DELETE' }); duty = await api('/api/duty'); toast('Leave cancel ho gayi'); renderLeave(); } catch (e) { toast(e.message); } }
 async function renderHistory() {
   app.innerHTML = tabsHtml() + '<div class="card"><div class="skeleton short"></div></div>';
-  const [orders, col] = await Promise.all([api('/api/my-orders'), api('/api/duty/collection').catch(() => null)]);
+  const [orders, col] = await Promise.all([api('/api/my-orders'), api('/api/duty/collection').catch(() => null), api('/api/duty').then(d => { duty = d; }).catch(() => {})]);
+  const arrivedBanner = duty && duty.arrived ? `<div class="arrivedbox" style="margin-bottom:14px">🥛 <b>Doodh Aa Gaya hai!</b> ${esc(duty.arrived.by)} le aaye hain (${esc(duty.arrived.at)}) — apna order collect kar lo.</div>` : '';
   const dutyCard = col && col.isDuty ? `<div class="card dutycollect"><h2>🧺 Aaj Tumhari Duty Hai — Itna Laana Hai</h2>
     <p class="muted">Aaj ke saare orders ka total — dukaan se bas itna hi laana hai:</p><br>
     <div class="kpis">
@@ -298,10 +299,12 @@ async function renderHistory() {
       <div class="kpi"><div class="n">₹${col.totals.totalValue}</div>Total Amount</div>
     </div>
     ${col.orders.length ? `<h4 style="margin:14px 0 4px">Kis ko kya dena hai</h4>` + col.orders.map(o => `<div style="border-bottom:1px solid var(--border);padding:7px 0"><b>${esc(o.studentName)}</b> — <small>${itemsShort(o)}</small> — <b>₹${o.total}</b> ${o.paid ? '<span class="badge green">💰 Paid</span>' : '<span class="badge">⏳ Baki</span>'}</div>`).join('') : '<p class="muted">Abhi tak aaj koi order nahi aaya hai.</p>'}
+    <br>${col.duty && col.duty.arrived ? `<div class="arrivedbox">✅ <b>Doodh aa gaya hai</b> — sabko bata diya gaya hai (${esc(col.duty.arrived.at)})<br><button class="btn secondary small" style="margin-top:8px" onclick="undoArrived()">↩ Galti se dab gaya? Wapas lo</button></div>` : `<button class="btn bigarrive" onclick="markArrived()">🥛 Doodh Aa Gaya — Sabko Batao</button><p class="muted" style="margin-top:6px">Doodh le aane ke baad ye button dabana — sab students ko app me dikhega aur jin ke phone par notification on hai unhe 📲 push bhi jayega.</p>`}
     </div>` : '';
-  app.innerHTML = tabsHtml() + noticeHtml() + dutyCard + `<div class="card"><h2>📦 My Orders</h2>
+  app.innerHTML = tabsHtml() + noticeHtml() + arrivedBanner + dutyCard + `<div class="card"><h2>📦 My Orders</h2>
     ${orders.length ? orders.map(o => `<div style="border-bottom:1px solid var(--border);padding:10px 0">
-      <b>${esc(o.date)}</b> — ₹${o.total} <span class="badge green">Fee ₹${o.fee}</span> ${o.paid ? '<span class="badge green">💰 Paid</span>' : '<span class="badge">⏳ Payment Baki</span>'}<br>
+      <b>${esc(o.date)}</b> — ₹${o.total} <span class="badge green">Fee ₹${o.fee}</span> ${o.status === 'cancelled' ? '<span class="badge red">❌ Cancel — Payment Nahi Mila</span>' : (o.paid ? '<span class="badge green">💰 Paid</span>' : '<span class="badge">⏳ Payment Baki</span>')}<br>
+      ${o.status === 'cancelled' ? '<small style="color:#b91c1c">Ye order admin ne cancel kar diya hai kyunki payment confirm nahi hua. Doodh chahiye ho toh naya order lagao.</small><br>' : ''}
       <small class="muted">${o.items.fullCream ? `Full Cream x${o.items.fullCream} • ` : ''}${o.items.toned ? `Toned x${o.items.toned} • ` : ''}${o.items.banana ? `Kela ${o.items.banana} aadha kg (kul ${o.items.banana * 0.5} kg) • ` : ''}${o.items.bread ? `Bread x${o.items.bread} • ` : ''}${o.items.dahi ? `Dahi x${o.items.dahi} packet` : ''}</small><br>
       <a href="${o.screenshot}" target="_blank">Screenshot dekho</a></div>`).join('') : '<p class="muted">Abhi tak koi order nahi hai.</p>'}
     </div>
@@ -323,7 +326,8 @@ async function renderAdmin() {
   app.innerHTML = tabsHtml() + adminNavHtml(pending.length, orders.length, khata.count) + `
     <div class="asec" data-sec="hisaab">
     <div class="card"><h2>⚙️ Admin — Aaj ka Hisaab (${esc(totals.date)})</h2>
-      <p>🥛 Aaj doodh layenge: <b>${esc(totals.duty.allotted || '—')}</b>${totals.duty.scheduledOnLeave ? ` <span class="muted">(<s>${esc(totals.duty.scheduled)}</s> On Leave)</span>` : ''}</p><br>
+      <p>🥛 Aaj doodh layenge: <b>${esc(totals.duty.allotted || '—')}</b>${totals.duty.scheduledOnLeave ? ` <span class="muted">(<s>${esc(totals.duty.scheduled)}</s> On Leave)</span>` : ''}</p>
+      <p style="margin-top:6px">Doodh status: ${totals.duty.arrived ? `<span class="badge green">✅ Aa gaya (${esc(totals.duty.arrived.at)})</span>` : '<span class="badge">⏳ Abhi nahi aaya</span>'}</p><br>
       <div class="kpis">
         <div class="kpi"><div class="n">${totals.fullCream}</div>Full Cream (500ml)</div>
         <div class="kpi"><div class="n">${totals.toned}</div>Toned (500ml)</div>
@@ -349,7 +353,9 @@ async function renderAdmin() {
     </div>
     <div class="asec" data-sec="orders">
     <div class="card"><h3>🧾 Aaj ke Orders</h3>
-      ${orders.length ? orders.map(o => `<div style="border-bottom:1px solid var(--border);padding:8px 0"><b>${esc(o.studentName)}</b> <small class="muted">${esc(o.studentEmail)}</small> ${o.paid ? '<span class="badge green">💰 Paid</span>' : '<span class="badge">⏳ Payment Baki</span>'}<br><small>${itemsShort(o)}</small> — <b>₹${o.total}</b> (fee ₹${o.fee}) • <a href="${o.screenshot}" target="_blank">Screenshot</a> • <button class="btn ${o.paid ? 'secondary' : ''} small" onclick="togglePaid('${o.id}', ${!o.paid})">${o.paid ? '↩ Unpaid Karo' : '✓ Paid Mark Karo'}</button></div>`).join('') : '<p class="muted">Aaj abhi koi order nahi aaya.</p>'}</div>
+      ${orders.length ? orders.map(o => o.status === 'cancelled'
+        ? `<div style="border-bottom:1px solid var(--border);padding:8px 0;opacity:.75"><b><s>${esc(o.studentName)}</s></b> <span class="badge red">❌ Cancelled — Payment Nahi Aaya</span><br><small>${itemsShort(o)}</small> — <s>₹${o.total}</s> • <button class="btn secondary small" onclick="toggleReject('${o.id}', false, '${esc(o.studentName)}')">↩ Wapas Active Karo</button></div>`
+        : `<div style="border-bottom:1px solid var(--border);padding:8px 0"><b>${esc(o.studentName)}</b> <small class="muted">${esc(o.studentEmail)}</small> ${o.paid ? '<span class="badge green">💰 Paid</span>' : '<span class="badge">⏳ Payment Baki</span>'}<br><small>${itemsShort(o)}</small> — <b>₹${o.total}</b> (fee ₹${o.fee}) • <a href="${o.screenshot}" target="_blank">Screenshot</a> • <button class="btn ${o.paid ? 'secondary' : ''} small" onclick="togglePaid('${o.id}', ${!o.paid})">${o.paid ? '↩ Unpaid Karo' : '✓ Paid Mark Karo'}</button> <button class="btn danger small" onclick="toggleReject('${o.id}', true, '${esc(o.studentName)}')">❌ Reject</button></div>`).join('') : '<p class="muted">Aaj abhi koi order nahi aaya.</p>'}</div>
     </div>
     <div class="asec" data-sec="khata">
     <div class="card"><h3>📒 Khata — Payment Tracking</h3>
@@ -386,6 +392,14 @@ function adminGo(sec, stay) {
   document.querySelectorAll('.asec').forEach(el => { el.style.display = el.dataset.sec === sec ? '' : 'none'; });
   document.querySelectorAll('.achip').forEach(el => { el.classList.toggle('active', el.dataset.chip === sec); });
   if (!stay) window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+async function markArrived() {
+  try { await api('/api/duty/arrived', { method: 'POST' }); duty = await api('/api/duty'); toast('🥛 Ho gaya! Sab students ko bata diya — Doodh Aa Gaya'); renderHistory(); }
+  catch (e) { toast(e.message); }
+}
+async function undoArrived() {
+  try { await api('/api/duty/arrived/undo', { method: 'POST' }); duty = await api('/api/duty'); toast('Wapas le liya — doodh abhi nahi aaya wala status'); renderHistory(); }
+  catch (e) { toast(e.message); }
 }
 async function userAct(id, act) {
   const opts = { method: 'POST' };
@@ -439,10 +453,15 @@ async function togglePaid(id, paid) {
   try { await api('/api/admin/orders/' + id + '/paid', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paid }) }); toast(paid ? 'Paid mark ho gaya ✓' : 'Unpaid mark ho gaya'); renderAdmin(); }
   catch (e) { toast(e.message); }
 }
+async function toggleReject(id, cancelled, name) {
+  if (cancelled && !confirm(`${name} ka order cancel kar dein? Payment nahi aaya ho tabhi karo — order hisaab aur khata se hat jayega, aur student ko "Cancel" dikhega.`)) return;
+  try { await api('/api/admin/orders/' + id + '/reject', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cancelled }) }); toast(cancelled ? '❌ Order cancel ho gaya' : '↩ Order wapas active ho gaya'); renderAdmin(); }
+  catch (e) { toast(e.message); }
+}
 function khataHtml(k) {
   if (!k || !k.count) return '<p class="muted">🎉 Koi payment baki nahi hai — sab clear!</p>';
   const studs = k.students.map(s => `<div class="totalrow"><span><b>${esc(s.name)}</b> <small class="muted">(${s.orders} order)</small></span><b>₹${s.total}</b></div>`).join('');
-  const ords = k.orders.map(o => `<div style="border-bottom:1px solid var(--border);padding:8px 0"><b>${esc(o.studentName)}</b> <small class="muted">${esc(o.date)}</small><br><small>${itemsShort(o)}</small> — <b>₹${o.total}</b> <button class="btn small" onclick="togglePaid('${o.id}', true)">✓ Paid Mark Karo</button></div>`).join('');
+  const ords = k.orders.map(o => `<div style="border-bottom:1px solid var(--border);padding:8px 0"><b>${esc(o.studentName)}</b> <small class="muted">${esc(o.date)}</small><br><small>${itemsShort(o)}</small> — <b>₹${o.total}</b> <button class="btn small" onclick="togglePaid('${o.id}', true)">✓ Paid Mark Karo</button> <button class="btn danger small" onclick="toggleReject('${o.id}', true, '${esc(o.studentName)}')">❌ Reject (Payment Nahi Aaya)</button></div>`).join('');
   return `<div class="totalrow" style="font-size:16px"><span><b>Kul Payment Baki</b> <small class="muted">(${k.count} orders)</small></span><b>₹${k.totalBaki}</b></div>
   <h4 style="margin:14px 0 4px">Student-wise Baki</h4>${studs}
   <h4 style="margin:16px 0 4px">Baki Orders (naye pehle)</h4>${ords}`;

@@ -29,6 +29,7 @@ function normalizeSettings(s) {
     upiId: String(s.upiId || '').trim(),
     payeeName: String(s.payeeName || '').trim() || 'CampusDoodh',
     notice: String(s.notice || '').slice(0, 300),
+    milkArrived: (s.milkArrived && s.milkArrived.date) ? { date: String(s.milkArrived.date), by: String(s.milkArrived.by || ''), at: String(s.milkArrived.at || '') } : null,
     vapidPublic: s.vapidPublic || null,
     vapidPrivate: s.vapidPrivate || null
   };
@@ -143,7 +144,9 @@ async function dutyFor(dateStr) {
     const cand = ROSTER[(sIdx + i) % ROSTER.length];
     if (!onLeave.has(cand)) { allotted = cand; idx = (sIdx + i) % ROSTER.length; break; }
   }
-  return { date: dateStr, scheduled, allotted, scheduledOnLeave: onLeave.has(scheduled), passedOver: allotted !== scheduled };
+  const st = await store.getSettings();
+  const arrived = st.milkArrived && st.milkArrived.date === dateStr ? st.milkArrived : null;
+  return { date: dateStr, scheduled, allotted, scheduledOnLeave: onLeave.has(scheduled), passedOver: allotted !== scheduled, arrived };
 }
 
 // ---------- App ----------
@@ -289,13 +292,13 @@ app.post('/api/orders', auth, currentUser, needApproved, upload.single('screensh
   if (order.fullCream + order.toned + order.banana + order.bread + order.dahi === 0) return res.status(400).json({ error: 'Kam se kam 1 item select karo' });
   const today = istDateStr();
   const all = await store.all('orders');
-  const myToday = all.filter(o => o.userId === req.user.id && o.date === today);
+  const myToday = all.filter(o => o.userId === req.user.id && o.date === today && o.status !== 'cancelled');
   const milkAlready = myToday.reduce((s, o) => s + o.items.fullCream + o.items.toned, 0);
   if (milkAlready + order.fullCream + order.toned > 2) return res.status(400).json({ error: 'Ek din me max 2 milk units (1 litre) hi milenge' });
   const s = await store.getSettings();
   const subtotal = order.fullCream * s.prices.fullCream + order.toned * s.prices.toned + order.banana * s.prices.banana + order.bread * s.prices.bread + order.dahi * s.prices.dahi;
   const fee = feeFor(req.user);
-  const doc = { id: crypto.randomUUID(), userId: req.user.id, studentName: req.user.name, studentEmail: req.user.email, date: today, items: order, subtotal, fee, total: subtotal + fee, paid: false, screenshot: '/uploads/' + req.file.filename, createdAt: new Date().toISOString() };
+  const doc = { id: crypto.randomUUID(), userId: req.user.id, studentName: req.user.name, studentEmail: req.user.email, date: today, items: order, subtotal, fee, total: subtotal + fee, paid: false, status: 'active', screenshot: '/uploads/' + req.file.filename, createdAt: new Date().toISOString() };
   await store.insert('orders', doc);
   res.json({ order: doc });
 });
@@ -388,10 +391,20 @@ app.post('/api/admin/orders/:id/paid', auth, currentUser, needAdmin, async (req,
   await store.update('orders', target.id, { paid });
   res.json({ ok: true, paid });
 });
+// Order reject/cancel: payment nahi aaya toh admin order cancel kar sakta hai.
+// Cancelled order totals, khata, duty collection aur milk-cap — har jagah se bahar ho jata hai.
+app.post('/api/admin/orders/:id/reject', auth, currentUser, needAdmin, async (req, res) => {
+  const all = await store.all('orders');
+  const target = all.find(o => o.id === req.params.id);
+  if (!target) return res.status(404).json({ error: 'Order nahi mila' });
+  const cancelled = !!(req.body && req.body.cancelled);
+  await store.update('orders', target.id, { status: cancelled ? 'cancelled' : 'active' });
+  res.json({ ok: true, status: cancelled ? 'cancelled' : 'active' });
+});
 // Khata: saare unpaid orders, student-wise summary ke saath
 app.get('/api/admin/khata', auth, currentUser, needAdmin, async (req, res) => {
   const all = await store.all('orders');
-  const unpaid = all.filter(o => !o.paid).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const unpaid = all.filter(o => !o.paid && o.status !== 'cancelled').sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const byStudent = {};
   for (const o of unpaid) {
     const k = o.studentName || 'Unknown';
@@ -408,7 +421,7 @@ app.get('/api/admin/khata', auth, currentUser, needAdmin, async (req, res) => {
 app.get('/api/admin/totals', auth, currentUser, needAdmin, async (req, res) => {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : istDateStr();
   const all = await store.all('orders');
-  const todays = all.filter(o => o.date === date);
+  const todays = all.filter(o => o.date === date && o.status !== 'cancelled');
   const sum = k => todays.reduce((s, o) => s + (o.items[k] || 0), 0);
   const bananaUnits = sum('banana');
   res.json({ date, fullCream: sum('fullCream'), toned: sum('toned'), bananaUnits, bananaKg: bananaUnits * 0.5, bread: sum('bread'), dahi: sum('dahi'), orderCount: todays.length, totalValue: todays.reduce((s, o) => s + o.total, 0), duty: await dutyFor(date) });
@@ -422,7 +435,7 @@ app.get('/api/duty/collection', auth, currentUser, needApproved, async (req, res
   const isDuty = !!(duty.allotted && mine && mine === duty.allotted);
   if (!isDuty) return res.json({ isDuty: false, allotted: duty.allotted, date });
   const all = await store.all('orders');
-  const todays = all.filter(o => o.date === date).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const todays = all.filter(o => o.date === date && o.status !== 'cancelled').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const sum = k => todays.reduce((s, o) => s + (o.items[k] || 0), 0);
   const bananaUnits = sum('banana');
   res.json({
@@ -430,6 +443,32 @@ app.get('/api/duty/collection', auth, currentUser, needApproved, async (req, res
     totals: { fullCream: sum('fullCream'), toned: sum('toned'), bananaUnits, bananaKg: bananaUnits * 0.5, bread: sum('bread'), dahi: sum('dahi'), orderCount: todays.length, totalValue: todays.reduce((s, o) => s + o.total, 0) },
     orders: todays.map(o => ({ studentName: o.studentName, items: o.items, total: o.total, paid: !!o.paid }))
   });
+});
+// "Doodh Aa Gaya" — aaj ka duty member (ya admin) mark karta hai ki doodh aa gaya.
+// Mark hote hi sab students ko app me banner dikhta hai + subscribed phones par push jata hai.
+async function arrivedGuard(req, res) {
+  const date = istDateStr();
+  const duty = await dutyFor(date);
+  const mine = rosterMatch(req.user.name);
+  const isDuty = !!(duty.allotted && mine && mine === duty.allotted);
+  if (!isDuty && req.user.role !== 'admin') { res.status(403).json({ error: 'Sirf aaj ke duty member (ya admin) hi ye kar sakte hain' }); return null; }
+  return date;
+}
+app.post('/api/duty/arrived', auth, currentUser, needApproved, async (req, res) => {
+  const date = await arrivedGuard(req, res); if (!date) return;
+  const s = await store.getSettings();
+  if (s.milkArrived && s.milkArrived.date === date) return res.json({ ok: true, arrived: s.milkArrived, already: true });
+  const at = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date());
+  s.milkArrived = { date, by: req.user.name, at };
+  await store.saveSettings(s);
+  sendPushAll('🥛 Doodh Aa Gaya!', `${req.user.name} doodh le aaye hain — apna order collect kar lo.`);
+  res.json({ ok: true, arrived: s.milkArrived });
+});
+app.post('/api/duty/arrived/undo', auth, currentUser, needApproved, async (req, res) => {
+  const date = await arrivedGuard(req, res); if (!date) return;
+  const s = await store.getSettings();
+  if (s.milkArrived && s.milkArrived.date === date) { s.milkArrived = null; await store.saveSettings(s); }
+  res.json({ ok: true });
 });
 app.put('/api/admin/settings', auth, currentUser, needAdmin, async (req, res) => {
   const s = await store.getSettings();
@@ -463,7 +502,7 @@ app.post('/api/admin/qr', auth, currentUser, needAdmin, uploadMem.single('qr'), 
 app.get('/api/report', auth, currentUser, needAdmin, async (req, res) => {
   const date = istDateStr();
   const all = await store.all('orders');
-  const todays = all.filter(o => o.date === date);
+  const todays = all.filter(o => o.date === date && o.status !== 'cancelled');
   const sum = k => todays.reduce((s2, o) => s2 + (o.items[k] || 0), 0);
   const bu = sum('banana');
   const duty = await dutyFor(date);
